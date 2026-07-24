@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Art Computer — Gallery</title>
+<style>
+  :root { --bg:#12100f; --card:#1c1917; --ink:#f3e9e2; --dim:#a99e95; --line:#2e2a27; }
+  * { box-sizing: border-box; }
+  html,body { margin:0; padding:0; background:var(--bg); color:var(--ink);
+    font-family: ui-rounded, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing:antialiased; }
+  header { padding: 44px 24px 12px; text-align:center; }
+  h1 { margin:0; font-size: clamp(26px, 5vw, 40px); font-weight: 650; letter-spacing:-0.02em; }
+  header p { margin:10px auto 0; max-width: 560px; color:var(--dim); font-size:15px; line-height:1.5; }
+  .grid { max-width: 1080px; margin: 26px auto 60px; padding: 0 20px;
+    display:grid; grid-template-columns: repeat(auto-fit, minmax(260px,1fr)); gap:20px; }
+  a.card { display:block; text-decoration:none; color:inherit; background:var(--card);
+    border:1px solid var(--line); border-radius:18px; overflow:hidden; transition: transform .15s ease, border-color .15s ease; }
+  a.card:hover { transform: translateY(-3px); border-color:#4a423d; }
+  .thumb { aspect-ratio: 16/10; width:100%; display:block; }
+  .body { padding: 16px 18px 18px; }
+  .body h2 { margin:0 0 6px; font-size:19px; font-weight:600; }
+  .body p { margin:0; color:var(--dim); font-size:13.5px; line-height:1.45; }
+  footer { text-align:center; color:var(--dim); font-size:12.5px; padding: 0 24px 48px; line-height:1.6; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Art Computer</h1>
+  <p>A small collection of generative artworks, made from family photographs and moments. Tap any piece to view it full-screen. Each one moves, and most have sound.</p>
+</header>
+
+<div class="grid">
+  <a class="card" href="tidework.html">
+    <svg class="thumb" viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect width="160" height="100" fill="#3f5540"/><rect width="160" height="52" fill="#6f7d55"/><g fill="#e8552f"><path d="M96 30 l7 4 -3 6 -6 -3z"/><ellipse cx="90" cy="34" rx="9" ry="4" fill="#e8552f"/></g><rect x="0" y="0" width="160" height="100" fill="#000" opacity=".08"/></svg>
+    <div class="body"><h2>Tidework</h2><p>Two moments — a backyard and a family dinner — tide-blended in brushstrokes, with a wandering flying lobster.</p></div>
+  </a>
+  <a class="card" href="giverny.html">
+    <svg class="thumb" viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bcd6e4"/><stop offset=".5" stop-color="#4c9ea6"/><stop offset="1" stop-color="#1c4a4a"/></linearGradient><rect width="160" height="100" fill="url(#g1)"/><g stroke="#123" stroke-width="1"><ellipse cx="50" cy="66" rx="16" ry="7" fill="#5aa055"/><ellipse cx="104" cy="54" rx="15" ry="6" fill="#5aa055"/></g><circle cx="50" cy="66" r="4" fill="#e88cb6"/><circle cx="104" cy="54" r="4" fill="#e88cb6"/></svg>
+    <div class="body"><h2>Giverny, Adrift</h2><p>A Monet-inspired water-lily pond, its light drifting from morning to dusk over eight slow minutes.</p></div>
+  </a>
+  <a class="card" href="current-river.html">
+    <svg class="thumb" viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect width="160" height="100" fill="#2b6f6a"/><rect width="160" height="46" fill="#3f7a5c"/><g fill="#cfe0e6" opacity=".5"><rect x="0" y="60" width="160" height="4"/><rect x="0" y="74" width="160" height="3"/><rect x="0" y="86" width="160" height="4"/></g></svg>
+    <div class="body"><h2>Current</h2><p>Four river scenes from a fly-fishing morning, painterly and flowing, with a living water soundscape.</p></div>
+  </a>
+  <a class="card" href="rose-muse.html">
+    <svg class="thumb" viewBox="0 0 160 100" xmlns="http://www.w3.org/2000/svg"><rect width="160" height="100" fill="#e79fb0"/><g stroke="#1c1016" stroke-width="1.4"><path d="M60 24 L96 24 L104 46 L96 74 L64 74 L56 46 Z" fill="#f4b3c2"/><path d="M80 30 L96 46 L82 62 L70 44 Z" fill="#c33f6e"/><circle cx="70" cy="42" r="4" fill="#3fa596"/><circle cx="94" cy="38" r="3.5" fill="#c33f6e"/></g></svg>
+    <div class="body"><h2>Rose Muse at the Table</h2><p>A Picasso-style cubist scene of a sunset dinner — the whole collage drifting, over chill fusion jazz.</p></div>
+  </a>
+</div>
+
+<footer>
+  Made for the Feral File Art Computer · a private family collection.<br/>
+  This page is for viewing. Switching what plays on the frame is done from the home control panel.
+</footer>
+</body>
+</html>
