@@ -1,0 +1,495 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Tidework</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #05060a; overflow: hidden; height: 100%; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(function () {
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d', { alpha: false });
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  var W = 0, H = 0;
+  var TILE = 64; // target tile size in CSS px
+  var cols = 0, rows = 0, tileW = 0, tileH = 0;
+  var vignette = null;
+  var grain = null;
+
+  var imgA = new Image();
+  var imgB = new Image();
+  var paintedA = null, paintedB = null;
+  var ready = 0;
+
+  function onLoaded() {
+    ready++;
+    if (ready === 2) {
+      paintedA = paintify(imgA, 1);
+      paintedB = paintify(imgB, 2);
+      resize();
+      requestAnimationFrame(tick);
+    }
+  }
+  imgA.onload = onLoaded;
+  imgB.onload = onLoaded;
+  imgA.src = 'photo1.jpg';
+  imgB.src = 'photo2.jpg';
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function smooth(v) { return v * v * (3 - 2 * v); }
+  function hash(n) { var s = Math.sin(n * 12.9898) * 43758.5453; return s - Math.floor(s); }
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // Renders a photo as layered soft brushstrokes instead of crisp pixels:
+  // sample the source at a jittered grid, and paint each sample as a
+  // soft-edged dab of that color. A coarse pass blocks in color, finer
+  // passes add texture and edge detail, like an underpainting built up
+  // in layers.
+  function paintify(img, seed) {
+    var maxDim = 900;
+    var scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+    var w = Math.max(1, Math.round(img.naturalWidth * scale));
+    var h = Math.max(1, Math.round(img.naturalHeight * scale));
+
+    var src = document.createElement('canvas');
+    src.width = w; src.height = h;
+    var sctx = src.getContext('2d');
+    sctx.drawImage(img, 0, 0, w, h);
+    var data = sctx.getImageData(0, 0, w, h).data;
+    function sample(x, y) {
+      x = x < 0 ? 0 : x >= w ? w - 1 : x | 0;
+      y = y < 0 ? 0 : y >= h ? h - 1 : y | 0;
+      var i = (y * w + x) * 4;
+      return [data[i], data[i + 1], data[i + 2]];
+    }
+
+    var out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    var octx = out.getContext('2d');
+    var rnd = mulberry32(seed * 7919 + 13);
+
+    function pass(spacing, jitterAmt, rMin, rMax, alpha) {
+      for (var y = spacing / 2; y < h; y += spacing) {
+        for (var x = spacing / 2; x < w; x += spacing) {
+          var jx = x + (rnd() - 0.5) * jitterAmt;
+          var jy = y + (rnd() - 0.5) * jitterAmt;
+          var col = sample(jx, jy);
+          var r = rMin + rnd() * (rMax - rMin);
+          octx.save();
+          octx.translate(jx, jy);
+          octx.rotate(rnd() * Math.PI);
+          octx.scale(1, 0.55 + rnd() * 0.35);
+          var g = octx.createRadialGradient(0, 0, 0, 0, 0, r);
+          g.addColorStop(0, 'rgba(' + col[0] + ',' + col[1] + ',' + col[2] + ',' + alpha + ')');
+          g.addColorStop(1, 'rgba(' + col[0] + ',' + col[1] + ',' + col[2] + ',0)');
+          octx.fillStyle = g;
+          octx.beginPath();
+          octx.arc(0, 0, r, 0, Math.PI * 2);
+          octx.fill();
+          octx.restore();
+        }
+      }
+    }
+
+    octx.drawImage(src, 0, 0);
+    pass(42, 26, 22, 32, 0.85);
+    pass(20, 13, 11, 16, 0.8);
+    pass(10, 6, 5, 8, 0.55);
+
+    return out;
+  }
+
+  // a small stylized lobster that drifts across the scene now and then
+  function drawLobster(ctx, flap) {
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 1.4;
+
+    var body = '#e8552f';
+    var dark = '#8f3016';
+    var wingCol = 'rgba(255,255,255,0.55)';
+    var wingStroke = 'rgba(255,255,255,0.85)';
+
+    function wing(ox, oy, ph) {
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.rotate(-0.15);
+      ctx.scale(1, 0.35 + Math.abs(Math.sin(ph)) * 0.55);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 25, 13, 0, 0, Math.PI * 2);
+      ctx.fillStyle = wingCol;
+      ctx.strokeStyle = wingStroke;
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    wing(-2, -18, flap);
+    wing(-9, -19, flap + 0.7);
+
+    // antennae
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(20, -6);
+    ctx.quadraticCurveTo(-8, -30, -38, -18);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(20, -2);
+    ctx.quadraticCurveTo(-2, -24, -28, -12);
+    ctx.stroke();
+
+    // tail fan
+    ctx.beginPath();
+    ctx.moveTo(-52, -6);
+    ctx.lineTo(-76, -15);
+    ctx.lineTo(-70, 0);
+    ctx.lineTo(-76, 15);
+    ctx.lineTo(-52, 6);
+    ctx.closePath();
+    ctx.fillStyle = body;
+    ctx.strokeStyle = dark;
+    ctx.fill();
+    ctx.stroke();
+
+    // segmented body
+    var segX = [-53, -37, -21, -5, 12];
+    var segRX = [15, 16, 16, 15, 14];
+    var segRY = [10, 13, 15, 15, 13];
+    for (var i = 0; i < segX.length; i++) {
+      ctx.beginPath();
+      ctx.ellipse(segX[i], 0, segRX[i], segRY[i], 0, 0, Math.PI * 2);
+      ctx.fillStyle = body;
+      ctx.strokeStyle = dark;
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // little legs
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = 1;
+    for (var lx = -44; lx <= 4; lx += 12) {
+      ctx.beginPath();
+      ctx.moveTo(lx, 10);
+      ctx.quadraticCurveTo(lx - 3, 20, lx - 8, 24);
+      ctx.stroke();
+    }
+
+    // eye stalk
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(24, -6);
+    ctx.lineTo(30, -17);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(30, -17, 3, 0, Math.PI * 2);
+    ctx.fillStyle = '#2a1208';
+    ctx.fill();
+
+    // claws
+    function claw(oy, size, ang) {
+      ctx.save();
+      ctx.translate(35, oy);
+      ctx.rotate(ang);
+      ctx.scale(size, size);
+      ctx.beginPath();
+      ctx.ellipse(-6, 0, 11, 8, 0, 0, Math.PI * 2);
+      ctx.fillStyle = body;
+      ctx.strokeStyle = dark;
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(2, -1);
+      ctx.quadraticCurveTo(15, -11, 27, -4);
+      ctx.quadraticCurveTo(16, -2, 6, 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(2, 1);
+      ctx.quadraticCurveTo(15, 11, 27, 4);
+      ctx.quadraticCurveTo(16, 2, 6, -2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    claw(-15, 1.15, -0.18);
+    claw(15, 0.85, 0.18);
+
+    ctx.restore();
+  }
+
+  function makeGrain() {
+    var g = document.createElement('canvas');
+    g.width = 160; g.height = 160;
+    var gc = g.getContext('2d');
+    var id = gc.createImageData(160, 160);
+    for (var i = 0; i < id.data.length; i += 4) {
+      var v = 128 + (Math.random() - 0.5) * 60;
+      id.data[i] = id.data[i + 1] = id.data[i + 2] = v;
+      id.data[i + 3] = 255;
+    }
+    gc.putImageData(id, 0, 0);
+    return ctx.createPattern(g, 'repeat');
+  }
+
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    cols = Math.max(8, Math.round(W / TILE));
+    rows = Math.max(6, Math.round(H / TILE));
+    tileW = W / cols;
+    tileH = H / rows;
+
+    var vg = ctx.createRadialGradient(
+      W / 2, H / 2, Math.min(W, H) * 0.35,
+      W / 2, H / 2, Math.max(W, H) * 0.75
+    );
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.55)');
+    vignette = vg;
+    grain = makeGrain();
+  }
+  window.addEventListener('resize', resize);
+
+  function coverRect(imgW, imgH, dstW, dstH, zoom, panX, panY) {
+    var imgAspect = imgW / imgH, dstAspect = dstW / dstH;
+    var baseW, baseH;
+    if (imgAspect > dstAspect) { baseH = imgH; baseW = imgH * dstAspect; }
+    else { baseW = imgW; baseH = imgW / dstAspect; }
+    var w = baseW / zoom, h = baseH / zoom;
+    var maxX = Math.max(0, imgW - w), maxY = Math.max(0, imgH - h);
+    var cx = clamp(maxX / 2 + panX * (maxX / 2), 0, maxX);
+    var cy = clamp(maxY / 2 + panY * (maxY / 2), 0, maxY);
+    return { sx: cx, sy: cy, sw: w, sh: h };
+  }
+
+  var t0 = performance.now();
+
+  function tick(now) {
+    var t = (now - t0) / 1000;
+
+    var zoomA = 1 + 0.07 * (0.5 + 0.5 * Math.sin(t * 0.012));
+    var panXA = Math.sin(t * 0.006) * 0.7;
+    var panYA = Math.cos(t * 0.005) * 0.7;
+    var coverA = coverRect(paintedA.width, paintedA.height, W, H, zoomA, panXA, panYA);
+
+    var zoomB = 1 + 0.09 * (0.5 + 0.5 * Math.sin(t * 0.010 + 2.1));
+    var panXB = Math.sin(t * 0.007 + 1.3) * 0.7;
+    var panYB = Math.cos(t * 0.0055 + 0.6) * 0.7;
+    var coverB = coverRect(paintedB.width, paintedB.height, W, H, zoomB, panXB, panYB);
+
+    // base layer
+    ctx.globalAlpha = 1;
+    ctx.drawImage(paintedA, coverA.sx, coverA.sy, coverA.sw, coverA.sh, 0, 0, W, H);
+
+    // the blend direction and spacing drift over tens of minutes, so the
+    // pattern never quite settles into a repeating loop
+    var angle = t * 0.0022;
+    var dirX = Math.cos(angle), dirY = Math.sin(angle);
+    var freq = 2.0 + 0.8 * Math.sin(t * 0.0006);
+
+    // tidal blend of second image, tile by tile
+    for (var r = 0; r < rows; r++) {
+      var ny = r / rows;
+      var ty = r * tileH;
+      for (var c = 0; c < cols; c++) {
+        var nx = c / cols;
+        var phase = ((nx - 0.5) * dirX + (ny - 0.5) * dirY) * freq * Math.PI * 2;
+        var raw = 0.6 * Math.sin(t * 0.05 + phase) + 0.4 * Math.sin(t * 0.018 - phase * 1.6);
+        var a = smooth(clamp(raw * 0.5 + 0.5, 0, 1));
+        if (a < 0.02) continue;
+        var tx = c * tileW;
+        var srx = coverB.sx + (tx / W) * coverB.sw;
+        var sry = coverB.sy + (ty / H) * coverB.sh;
+        var srw = (tileW / W) * coverB.sw;
+        var srh = (tileH / H) * coverB.sh;
+        ctx.globalAlpha = a;
+        ctx.drawImage(paintedB, srx, sry, srw, srh, tx, ty, tileW + 0.5, tileH + 0.5);
+      }
+    }
+
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.globalAlpha = 0.035;
+    ctx.fillStyle = grain;
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1;
+
+    // an occasional flying lobster drifts across, roughly once every few minutes
+    var CYCLE = 220, FLIGHT = 100;
+    var cycleIndex = Math.floor(t / CYCLE);
+    var ct = t - cycleIndex * CYCLE;
+    if (ct < FLIGHT) {
+      var progress = ct / FLIGHT;
+      var dirSign = (cycleIndex % 2 === 0) ? 1 : -1;
+      var seed = hash(cycleIndex * 7.31 + 1);
+      var startX = dirSign > 0 ? -0.18 * W : 1.18 * W;
+      var endX = dirSign > 0 ? 1.18 * W : -0.18 * W;
+      var lx = startX + (endX - startX) * progress;
+      var baseY = H * (0.16 + 0.45 * seed);
+      var ly = baseY + Math.sin(progress * Math.PI * 2.4 + seed * 10) * H * 0.06;
+      var bank = Math.cos(progress * Math.PI * 2.4 + seed * 10) * 0.22 * dirSign;
+      var fade = Math.min(smooth(clamp(progress / 0.08, 0, 1)), smooth(clamp((1 - progress) / 0.08, 0, 1)));
+      var size = (0.85 + 0.3 * hash(cycleIndex * 3.1)) * Math.min(W, H) * 0.0016;
+
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.shadowColor = 'rgba(0,0,0,0.35)';
+      ctx.shadowBlur = 16;
+      ctx.translate(lx, ly);
+      ctx.rotate(bank);
+      ctx.scale(dirSign * size, size);
+      drawLobster(ctx, t * 2.6 + seed * 6);
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
+
+    requestAnimationFrame(tick);
+  }
+})();
+
+// Original ambient score, synthesized in-browser — warm sustained chords
+// that drift slowly between a few related voicings, plus a sparse,
+// non-repeating plucked pentatonic melody, like a music box. Kept fully
+// isolated from the visual code above: any audio failure here can't
+// affect the (already working) rendering.
+(function () {
+  try {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    var actx = new AC();
+
+    var master = actx.createGain();
+    master.gain.value = 0;
+    master.connect(actx.destination);
+    master.gain.setTargetAtTime(0.5, actx.currentTime + 1, 4);
+
+    // a gentle feedback delay stands in for reverb, giving the pad and
+    // plucks a sense of open-air space
+    var delay = actx.createDelay(2.0);
+    delay.delayTime.value = 0.55;
+    var feedback = actx.createGain();
+    feedback.gain.value = 0.35;
+    var delayFilter = actx.createBiquadFilter();
+    delayFilter.type = 'lowpass';
+    delayFilter.frequency.value = 2200;
+    delay.connect(delayFilter);
+    delayFilter.connect(feedback);
+    feedback.connect(delay);
+    delay.connect(master);
+
+    var dry = actx.createGain();
+    dry.gain.value = 1;
+    dry.connect(master);
+    dry.connect(delay);
+
+    // sustained pad
+    var padGain = actx.createGain();
+    padGain.gain.value = 0.14;
+    var padFilter = actx.createBiquadFilter();
+    padFilter.type = 'lowpass';
+    padFilter.frequency.value = 1700;
+    padGain.connect(padFilter);
+    padFilter.connect(dry);
+
+    var chords = [
+      [130.81, 164.81, 196.00, 261.63], // C major
+      [110.00, 138.59, 164.81, 220.00], // A major
+      [174.61, 220.00, 261.63, 349.23], // F major
+      [196.00, 246.94, 293.66, 392.00]  // G major
+    ];
+
+    function startPadChord(freqs) {
+      var bank = [];
+      freqs.forEach(function (f, i) {
+        var o1 = actx.createOscillator(); o1.type = 'sine'; o1.frequency.value = f;
+        var o2 = actx.createOscillator(); o2.type = 'triangle'; o2.frequency.value = f * 1.003;
+        var g = actx.createGain(); g.gain.value = 0;
+        o1.connect(g); o2.connect(g); g.connect(padGain);
+        o1.start(); o2.start();
+        g.gain.setTargetAtTime(0.22, actx.currentTime + i * 0.4, 3);
+        bank.push({ o1: o1, o2: o2, g: g });
+      });
+      return bank;
+    }
+    function stopPadChord(bank) {
+      bank.forEach(function (v) {
+        v.g.gain.setTargetAtTime(0, actx.currentTime, 2.5);
+        setTimeout(function () { try { v.o1.stop(); v.o2.stop(); } catch (e) {} }, 6000);
+      });
+    }
+
+    var chordIdx = 0;
+    var currentBank = startPadChord(chords[chordIdx]);
+    function cycleChord() {
+      var old = currentBank;
+      chordIdx = (chordIdx + 1) % chords.length;
+      currentBank = startPadChord(chords[chordIdx]);
+      stopPadChord(old);
+      setTimeout(cycleChord, 26000 + Math.random() * 18000);
+    }
+    setTimeout(cycleChord, 34000 + Math.random() * 14000);
+
+    // sparse plucked melody, music-box register
+    var pluckGain = actx.createGain();
+    pluckGain.gain.value = 0.5;
+    pluckGain.connect(dry);
+    var scale = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25, 783.99, 880.00, 1046.50];
+
+    function pluck() {
+      var f = scale[Math.floor(Math.random() * scale.length)];
+      var o = actx.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+      var o2 = actx.createOscillator(); o2.type = 'sine'; o2.frequency.value = f * 2;
+      var g = actx.createGain(); g.gain.value = 0;
+      var g2 = actx.createGain(); g2.gain.value = 0;
+      o.connect(g); g.connect(pluckGain);
+      o2.connect(g2); g2.connect(pluckGain);
+      var now = actx.currentTime;
+      g.gain.setValueAtTime(0, now);
+      g.gain.linearRampToValueAtTime(0.18, now + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 1.5);
+      g2.gain.setValueAtTime(0, now);
+      g2.gain.linearRampToValueAtTime(0.08, now + 0.015);
+      g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+      o.start(now); o2.start(now);
+      o.stop(now + 1.6); o2.stop(now + 1.0);
+      setTimeout(pluck, 1100 + Math.random() * 2200);
+    }
+    setTimeout(pluck, 1200 + Math.random() * 1500);
+
+    function tryResume() {
+      if (actx.state === 'suspended') actx.resume().catch(function () {});
+    }
+    tryResume();
+    document.addEventListener('click', tryResume);
+    document.addEventListener('visibilitychange', tryResume);
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>
