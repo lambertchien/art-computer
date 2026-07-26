@@ -103,10 +103,26 @@ echo "✓ Published: $TITLE"
 echo "  Online:  $URL"
 echo "  Remote:  http://$(scutil --get LocalHostName).local:8080"
 
+# GitHub Pages needs to rebuild before it will serve a newly pushed file.
+# Casting too early makes the frame load a 404 and cache it, so wait for the
+# URL to actually respond before sending it to the display.
+echo "→ waiting for GitHub Pages to serve it"
+LIVE=0
+for i in $(seq 1 40); do
+  if [[ "$(curl -s -o /dev/null -w '%{http_code}' "$URL")" == "200" ]]; then
+    LIVE=1; echo "   live after ~$((i*5))s"; break
+  fi
+  sleep 5
+done
+[[ "$LIVE" -eq 0 ]] && echo "   ! still not serving after ~200s — try casting again shortly"
+
 if [[ "$NOCAST" -eq 0 ]]; then
   echo
-  echo "→ casting it to the frame now"
-  sleep 3   # give GitHub Pages a moment
-  curl -s "http://127.0.0.1:8080/cast?art=$KEY" || true
-  echo
+  if [[ "$LIVE" -eq 1 ]]; then
+    echo "→ casting it to the frame now"
+    curl -s "http://127.0.0.1:8080/cast?art=$KEY" || true
+    echo
+  else
+    echo "→ skipping cast (not served yet); once live, tap it in the remote"
+  fi
 fi
