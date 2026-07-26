@@ -1,0 +1,67 @@
+ART COMPUTER — HOW IT ALL WORKS (your setup)
+=============================================
+
+THE TWO HALVES
+--------------
+1) DISPLAY (what's on the frame) is served from GitHub, so it keeps
+   playing even when your Mac is off.
+      Gallery / view online:  https://lambertchien.github.io/art-computer/
+      Repo:                    https://github.com/lambertchien/art-computer
+
+2) SWITCHING (changing which piece is shown) is done from your Mac via a
+   little home control panel. It needs the Mac on and you on home WiFi.
+
+
+CHANGING THE ART — the phone remote
+-----------------------------------
+On any phone/laptop/tablet on your home WiFi, open:
+
+      http://Lambertde-MacBook-Pro.local:8080
+   (or if that doesn't resolve:  http://192.168.68.141:8080 )
+
+Tap a piece → it appears on the frame a few seconds later. That's it.
+
+The control panel starts automatically whenever your Mac is on (it's a
+background "LaunchAgent"), so you don't have to launch anything.
+
+
+THE FOUR PIECES
+---------------
+   Tidework            family moments + flying lobster
+   Giverny, Adrift     Monet water-lily pond
+   Current             the river / fly-fishing scenes
+   Rose Muse at the Table   cubist sunset dinner + fusion jazz
+
+
+WHERE THINGS LIVE
+-----------------
+   ~/Documents/ArtComputer/                 <- your master copies (this folder)
+       *.html, *.jpg                        the artworks + photos
+       index.html                           the online gallery page
+       cast-art.sh                          command-line switcher (see below)
+   ~/Library/Application Support/ArtComputer/   <- the running control panel
+       control-panel.py, cast-art.sh
+   ~/Library/LaunchAgents/com.lambert.artcomputer-panel.plist   <- auto-start
+
+
+SWITCHING FROM THE TERMINAL (optional, instead of the web remote)
+-----------------------------------------------------------------
+   ~/Documents/ArtComputer/cast-art.sh giverny
+   (choices: tidework | giverny | river | muse)
+
+
+TURN THE CONTROL PANEL OFF / ON
+-------------------------------
+   Off:  launchctl unload ~/Library/LaunchAgents/com.lambert.artcomputer-panel.plist
+   On:   launchctl load   ~/Library/LaunchAgents/com.lambert.artcomputer-panel.plist
+
+
+NOTES
+-----
+- The frame has a sleep schedule (about 22:00-07:00); it can't be switched
+  while asleep. If a switch says the device is unreachable, it's usually
+  asleep or the Mac is off/off-WiFi.
+- Auto-rotation (cycling the pieces on a timer, hands-free) is NOT set up
+  but is easy to add if you'd like it.
+- Adding NEW artworks later = drop the file in ~/Documents/ArtComputer,
+  push to the GitHub repo, and add it to cast-art.sh + control-panel.py.

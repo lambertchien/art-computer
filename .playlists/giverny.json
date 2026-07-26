@@ -1,0 +1,36 @@
+{
+  "dpVersion": "1.1.0",
+  "id": "e97e4241-db7e-49b6-a30b-c812f2156063",
+  "title": "Giverny, Adrift",
+  "created": "2026-07-24T16:37:55.000Z",
+  "items": [
+    {
+      "id": "9e1762c4-7bde-45f1-a321-93a1b78406e7",
+      "source": "https://lambertchien.github.io/art-computer/giverny.html?v=1784911075",
+      "duration": 0,
+      "license": "open",
+      "created": "2026-07-24T16:37:55.000Z",
+      "title": "Giverny, Adrift"
+    }
+  ],
+  "defaults": {
+    "display": {
+      "scaling": "fit",
+      "background": "#1c2b2a",
+      "margin": 0
+    },
+    "license": "open",
+    "duration": 0
+  },
+  "slug": "giverny",
+  "signatures": [
+    {
+      "alg": "ed25519",
+      "kid": "did:key:z6MkpJV747ksav2CadqUQ7xHqQ5ZmWM7Nubq9e2XzZx2TvDS",
+      "ts": "2026-07-24T16:37:56Z",
+      "payload_hash": "sha256:b95c980be97542ea38c27f2b444c330cfdeeb25b1b10a40a486718b237bccce3",
+      "role": "agent",
+      "sig": "tb3jWkVOINNTjjMNMqFuiFjdYD4kCNfPCJ4jAy9tDK4OlU5_LfCRxmsWWyLkbyQ953nRTGfn1qbitAYE46wYBw"
+    }
+  ]
+}

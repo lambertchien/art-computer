@@ -1,0 +1,46 @@
+{
+  "base": "https://lambertchien.github.io/art-computer",
+  "device": "Art Computer",
+  "artworks": [
+    {
+      "key": "tidework",
+      "file": "tidework.html",
+      "title": "Tidework",
+      "blurb": "Family moments, tide-blended, with a flying lobster",
+      "background": "#05060a",
+      "color": "#4f7d4a"
+    },
+    {
+      "key": "giverny",
+      "file": "giverny.html",
+      "title": "Giverny, Adrift",
+      "blurb": "A Monet water-lily pond, light drifting to dusk",
+      "background": "#1c2b2a",
+      "color": "#3fa596"
+    },
+    {
+      "key": "river",
+      "file": "current-river.html",
+      "title": "Current",
+      "blurb": "Four river scenes, flowing, with water sounds",
+      "background": "#0a1614",
+      "color": "#2b6f6a"
+    },
+    {
+      "key": "muse",
+      "file": "rose-muse.html",
+      "title": "Rose Muse at the Table",
+      "blurb": "A moving cubist dinner scene \u00b7 fusion jazz",
+      "background": "#e9a6b4",
+      "color": "#d05f7d"
+    },
+    {
+      "key": "river-painted",
+      "file": "river-painted.html",
+      "title": "Current, Repainted",
+      "blurb": "The river as an endless painting, brushstrokes riding the flow",
+      "background": "#0a1614",
+      "color": "#4c8f80"
+    }
+  ]
+}

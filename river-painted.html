@@ -1,0 +1,521 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Current, Repainted</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #0a1614; overflow: hidden; height: 100%; }
+  #c { display: block; position: absolute; inset: 0; }
+  #o { display: block; position: absolute; inset: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="o"></canvas>
+<script>
+(function () {
+  // A painting that is never finished: brushstroke particles ride a
+  // slowly meandering flow field — current lines — and each stroke
+  // takes its color from the source photos at the point it is passing
+  // over. The canvas is persistent; every frame lays down more paint
+  // over old paint. Scene changes happen only through which photo newly
+  // born strokes sample from, so there is no transition boundary to
+  // jump: the river gradually repaints itself from one scene into the
+  // next. Nothing warps and nothing crossfades in blocks — figures stay
+  // intact because strokes only deposit color, they never displace it.
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d', { alpha: false });
+  var overlay = document.getElementById('o');
+  var octx = overlay.getContext('2d');
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  var W = 0, H = 0;
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  var rnd = mulberry32(5150);
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function smooth(v) { return v * v * (3 - 2 * v); }
+
+  var sources = ['river1.jpg', 'river2.jpg', 'river3.jpg', 'river4.jpg'];
+  var imgs = sources.map(function () { return new Image(); });
+  var samples = [];   // downscaled pixel data per photo, for color lookup
+  var ready = 0;
+
+  var SAMPLE_W = 380;
+
+  function buildSample(img) {
+    var aspect = img.naturalHeight / img.naturalWidth;
+    var w = SAMPLE_W, h = Math.max(1, Math.round(SAMPLE_W * aspect));
+    var cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    var cx = cv.getContext('2d');
+    cx.drawImage(img, 0, 0, w, h);
+    return { data: cx.getImageData(0, 0, w, h).data, w: w, h: h, img: img };
+  }
+
+  // cover-fit lookup: normalized screen point -> color in photo i
+  function sampleColor(i, nx, ny) {
+    var s = samples[i];
+    var screenAspect = W / H, photoAspect = s.w / s.h;
+    var sx, sy;
+    if (photoAspect > screenAspect) {
+      var visW = screenAspect / photoAspect;
+      sx = (0.5 - visW / 2 + nx * visW) * s.w;
+      sy = ny * s.h;
+    } else {
+      var visH = photoAspect / screenAspect;
+      sx = nx * s.w;
+      sy = (0.5 - visH / 2 + ny * visH) * s.h;
+    }
+    sx = clamp(sx | 0, 0, s.w - 1); sy = clamp(sy | 0, 0, s.h - 1);
+    var k = (sy * s.w + sx) * 4;
+    return [s.data[k], s.data[k + 1], s.data[k + 2]];
+  }
+
+  // which photo a newborn stroke samples from: weights sweep around the
+  // four photos on a long cycle; strokes are born into the mix
+  // proportionally, so the painting's subject drifts with no boundary
+  var SCENE_CYCLE = 240; // full tour of all four photos, seconds
+  function sceneWeights(t) {
+    var p = (t / SCENE_CYCLE * 4) % 4;
+    var w = [0, 0, 0, 0];
+    for (var i = 0; i < 4; i++) {
+      var d = Math.abs(p - i);
+      d = Math.min(d, 4 - d);
+      w[i] = Math.max(0, 1.45 - d);
+    }
+    var sum = w[0] + w[1] + w[2] + w[3];
+    return [w[0] / sum, w[1] / sum, w[2] / sum, w[3] / sum];
+  }
+  function pickScene(t) {
+    var w = sceneWeights(t), r = rnd(), acc = 0;
+    for (var i = 0; i < 4; i++) { acc += w[i]; if (r <= acc) return i; }
+    return 3;
+  }
+
+  // the flow field: mostly lateral like a current, with slow meanders
+  // that migrate over minutes so the "water" never runs the same way twice
+  function flowAngle(nx, ny, t) {
+    return 0.55 * Math.sin(ny * 5.1 + t * 0.021)
+         + 0.3 * Math.sin(nx * 3.3 - t * 0.013 + ny * 2.2)
+         + 0.18 * Math.sin((nx + ny) * 7.7 + t * 0.008);
+  }
+
+  var particles = [];
+  var N = 650;
+
+  function spawn(p, t) {
+    p.nx = rnd(); p.ny = rnd();
+    p.scene = pickScene(t);
+    p.life = 3 + rnd() * 7;
+    p.age = rnd() * p.life; // stagger deaths
+    p.speed = 26 + rnd() * 52;
+    p.width = 1.6 + rnd() * 6.5;
+    p.alpha = 0.16 + rnd() * 0.22;
+    p.jitter = (rnd() - 0.5) * 30;
+    p.glint = rnd() < 0.035;
+  }
+
+  function stepAndDraw(p, t, dt) {
+    p.age += dt;
+    if (p.age > p.life || p.nx < -0.05 || p.nx > 1.05 || p.ny < -0.05 || p.ny > 1.05) {
+      spawn(p, t); p.age = 0;
+      return;
+    }
+    var a = flowAngle(p.nx, p.ny, t);
+    var dx = Math.cos(a) * p.speed * dt;
+    var dy = Math.sin(a) * p.speed * dt * 0.6;
+    var x0 = p.nx * W, y0 = p.ny * H;
+    p.nx += dx / W; p.ny += dy / H;
+    var x1 = p.nx * W, y1 = p.ny * H;
+
+    var col = sampleColor(p.scene, clamp(p.nx, 0, 1), clamp(p.ny, 0, 1));
+    var r = clamp(col[0] + p.jitter, 0, 255) | 0;
+    var g = clamp(col[1] + p.jitter, 0, 255) | 0;
+    var b = clamp(col[2] + p.jitter, 0, 255) | 0;
+
+    // strokes ease in and out over their life so no hard stroke-ends
+    var fade = Math.min(smooth(clamp(p.age / 0.8, 0, 1)), smooth(clamp((p.life - p.age) / 0.8, 0, 1)));
+
+    ctx.strokeStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + (p.alpha * fade) + ')';
+    ctx.lineWidth = p.width;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+
+    if (p.glint) {
+      ctx.strokeStyle = 'rgba(255,250,232,' + (0.10 * fade) + ')';
+      ctx.lineWidth = p.width * 0.45;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0 - p.width * 0.3);
+      ctx.lineTo(x1, y1 - p.width * 0.3);
+      ctx.stroke();
+    }
+  }
+
+  var grainPattern = null;
+  function makeGrain() {
+    var g = document.createElement('canvas');
+    g.width = 128; g.height = 128;
+    var gc = g.getContext('2d');
+    var id = gc.createImageData(128, 128);
+    for (var i = 0; i < id.data.length; i += 4) {
+      var v = 128 + (rnd() - 0.5) * 30;
+      id.data[i] = id.data[i + 1] = id.data[i + 2] = v;
+      id.data[i + 3] = 255;
+    }
+    gc.putImageData(id, 0, 0);
+    return octx.createPattern(g, 'repeat');
+  }
+
+  function underpaint(t) {
+    // the first canvas state is the current photo blend laid down softly,
+    // so the kiosk's load-time snapshot shows a full image; the strokes
+    // then take over and gradually repaint everything on top of it
+    var w = sceneWeights(t);
+    ctx.fillStyle = '#0a1614';
+    ctx.fillRect(0, 0, W, H);
+    for (var i = 0; i < 4; i++) {
+      if (w[i] < 0.03) continue;
+      var img = samples[i].img;
+      var screenAspect = W / H, photoAspect = img.naturalWidth / img.naturalHeight;
+      var dw, dh;
+      if (photoAspect > screenAspect) { dh = H; dw = H * photoAspect; }
+      else { dw = W; dh = W / photoAspect; }
+      ctx.globalAlpha = w[i] * 0.9;
+      ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgba(10,22,20,0.22)';
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  var vignette = null;
+  var started = false;
+  var t0 = 0;
+
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    overlay.width = Math.round(W * dpr);
+    overlay.height = Math.round(H * dpr);
+    overlay.style.width = W + 'px'; overlay.style.height = H + 'px';
+    octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    grainPattern = makeGrain();
+    vignette = octx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.44, W / 2, H / 2, Math.max(W, H) * 0.8);
+    vignette.addColorStop(0, 'rgba(0,0,0,0)');
+    vignette.addColorStop(1, 'rgba(4,10,10,0.3)');
+
+    if (started) {
+      var t = (performance.now() - t0) / 1000;
+      underpaint(t);
+      for (var i = 0; i < particles.length; i++) spawn(particles[i], t);
+    }
+  }
+  window.addEventListener('resize', resize);
+
+  var lastDraw = -999;
+
+  function tick(now) {
+    if (now - lastDraw < 32) {
+      requestAnimationFrame(tick);
+      return;
+    }
+    var dt = clamp((now - lastDraw) / 1000, 0.01, 0.1);
+    lastDraw = now;
+    var t = (now - t0) / 1000;
+
+    // a whisper of the current scene blend laid under each frame keeps
+    // the painting anchored (and lets a departed scene truly leave), but
+    // at this alpha it takes minutes to assert itself — strokes dominate
+    var w = sceneWeights(t);
+    for (var i = 0; i < 4; i++) {
+      if (w[i] < 0.03) continue;
+      var img = samples[i].img;
+      var screenAspect = W / H, photoAspect = img.naturalWidth / img.naturalHeight;
+      var dw, dh;
+      if (photoAspect > screenAspect) { dh = H; dw = H * photoAspect; }
+      else { dw = W; dh = W / photoAspect; }
+      ctx.globalAlpha = w[i] * 0.02;
+      ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    }
+    ctx.globalAlpha = 1;
+
+    for (var i = 0; i < particles.length; i++) stepAndDraw(particles[i], t, dt);
+
+    // overlay clears each frame: vignette + living grain, never accumulating
+    octx.clearRect(0, 0, W, H);
+    octx.fillStyle = vignette;
+    octx.fillRect(0, 0, W, H);
+    octx.globalAlpha = 0.045;
+    octx.fillStyle = grainPattern;
+    octx.fillRect(0, 0, W, H);
+    octx.globalAlpha = 1;
+
+    requestAnimationFrame(tick);
+  }
+
+  function onLoaded() {
+    ready++;
+    if (ready !== imgs.length) return;
+    for (var i = 0; i < imgs.length; i++) samples.push(buildSample(imgs[i]));
+    started = true;
+    t0 = performance.now();
+    resize();
+    underpaint(0);
+    for (var i = 0; i < N; i++) { var p = {}; spawn(p, 0); particles.push(p); }
+    // prime a few seconds of strokes synchronously so the kiosk's
+    // load-time snapshot already shows the painting in motion
+    for (var f = 0; f < 70; f++) {
+      for (var i = 0; i < particles.length; i++) stepAndDraw(particles[i], f * 0.05, 0.05);
+    }
+    lastDraw = performance.now() - 33;
+    tick(performance.now());
+  }
+  imgs.forEach(function (img, i) {
+    img.onload = onLoaded;
+    img.src = sources[i];
+  });
+})();
+
+// The river soundscape carried over from the previous version — the
+// granular wash with the walking "proximity" drift, boosted master with
+// a limiter — with one addition: splashes and birds are spread across
+// the stereo field, so the water has width as well as depth.
+(function () {
+  try {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    var actx = new AC();
+
+    var limiter = actx.createDynamicsCompressor();
+    limiter.threshold.value = -8;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 14;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.25;
+    limiter.connect(actx.destination);
+
+    var master = actx.createGain();
+    master.gain.value = 0;
+    master.connect(limiter);
+    master.gain.setTargetAtTime(1.9, actx.currentTime + 1, 4);
+
+    function noiseBuffer(seconds) {
+      var len = Math.floor(actx.sampleRate * seconds);
+      var buf = actx.createBuffer(1, len, actx.sampleRate);
+      var d = buf.getChannelData(0);
+      for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      return buf;
+    }
+    var noiseBuf = noiseBuffer(4);
+    var canPan = !!actx.createStereoPanner;
+
+    function noiseModulator(lfoHz, depth) {
+      var src = actx.createBufferSource();
+      src.buffer = noiseBuf; src.loop = true;
+      src.playbackRate.value = 0.35 + Math.random() * 0.3;
+      var filt = actx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.value = lfoHz;
+      var g = actx.createGain();
+      g.gain.value = depth;
+      src.connect(filt); filt.connect(g);
+      src.start();
+      return g;
+    }
+
+    // low body, for weight and power
+    var bodyFilter = actx.createBiquadFilter();
+    bodyFilter.type = 'lowpass';
+    bodyFilter.frequency.value = 140;
+    bodyFilter.Q.value = 0.5;
+    var bodyGain = actx.createGain();
+    bodyGain.gain.value = 0.08;
+    var bodySrc = actx.createBufferSource();
+    bodySrc.buffer = noiseBuf; bodySrc.loop = true;
+    bodySrc.connect(bodyFilter); bodyFilter.connect(bodyGain); bodyGain.connect(master);
+    bodySrc.start();
+    noiseModulator(2.2, 0.035).connect(bodyGain.gain);
+
+    // the wash: two broad, non-resonant noise bands fused into one
+    // continuous flowing body, breathing unevenly
+    var washBus = actx.createGain();
+    washBus.gain.value = 1;
+    washBus.connect(master);
+    noiseModulator(1.3, 0.16).connect(washBus.gain);
+
+    var washLoFilter = actx.createBiquadFilter();
+    washLoFilter.type = 'bandpass';
+    washLoFilter.frequency.value = 360;
+    washLoFilter.Q.value = 0.35;
+    var washLoGain = actx.createGain();
+    washLoGain.gain.value = 0.14;
+    var washLoSrc = actx.createBufferSource();
+    washLoSrc.buffer = noiseBuf; washLoSrc.loop = true;
+    washLoSrc.connect(washLoFilter); washLoFilter.connect(washLoGain); washLoGain.connect(washBus);
+    washLoSrc.start();
+
+    var washHiFilter = actx.createBiquadFilter();
+    washHiFilter.type = 'bandpass';
+    washHiFilter.frequency.value = 1000;
+    washHiFilter.Q.value = 0.3;
+    var washHiGain = actx.createGain();
+    washHiGain.gain.value = 0.07;
+    var washHiSrc = actx.createBufferSource();
+    washHiSrc.buffer = noiseBuf; washHiSrc.loop = true; washHiSrc.playbackRate.value = 1.3;
+    washHiSrc.connect(washHiFilter); washHiFilter.connect(washHiGain); washHiGain.connect(washBus);
+    washHiSrc.start();
+
+    // the slow, never-quite-repeating walk along the bank
+    var baseWashLo = 0.14, baseWashHi = 0.07, baseBody = 0.08;
+    var currentProximity = 0.5;
+
+    function proximity(t) {
+      var raw = 0.5 * Math.sin(t * 2 * Math.PI / 97 + 0.4)
+              + 0.3 * Math.sin(t * 2 * Math.PI / 63 + 2.1)
+              + 0.2 * Math.sin(t * 2 * Math.PI / 149 + 5.0);
+      return Math.max(0, Math.min(1, raw * 0.5 + 0.5));
+    }
+
+    function updateProximity() {
+      var t = actx.currentTime;
+      var p = proximity(t);
+      currentProximity = p;
+      washLoGain.gain.setTargetAtTime(baseWashLo * (0.55 + 0.9 * p), t, 1.4);
+      washHiGain.gain.setTargetAtTime(baseWashHi * (0.3 + 1.6 * p), t, 1.4);
+      bodyGain.gain.setTargetAtTime(baseBody * (0.7 + 0.5 * p), t, 1.4);
+      setTimeout(updateProximity, 500 + Math.random() * 300);
+    }
+    updateProximity();
+
+    function connectPanned(node, pan) {
+      if (canPan) {
+        var pn = actx.createStereoPanner();
+        pn.pan.value = pan;
+        node.connect(pn); pn.connect(master);
+      } else {
+        node.connect(master);
+      }
+    }
+
+    // soft bubbles, scattered across the stereo field
+    function splash() {
+      var now = actx.currentTime;
+      var f = 500 + Math.random() * 2200;
+      var dur = 0.08 + Math.random() * 0.16;
+      var peak = (0.006 + Math.random() * 0.014) * (0.45 + currentProximity * 1.15);
+
+      var o = actx.createBufferSource();
+      o.buffer = noiseBuf; o.playbackRate.value = 0.8 + Math.random() * 1.4;
+      var bp = actx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = f;
+      bp.Q.value = 0.6 + Math.random() * 0.8;
+      var g = actx.createGain();
+      g.gain.value = 0;
+      o.connect(bp); bp.connect(g);
+      connectPanned(g, (Math.random() * 2 - 1) * 0.7);
+      g.gain.setValueAtTime(0, now);
+      g.gain.linearRampToValueAtTime(peak, now + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      o.start(now); o.stop(now + dur + 0.02);
+    }
+    function grainStream(minGap, maxGap) {
+      splash();
+      var density = 0.5 + currentProximity * 1.1;
+      var gap = (minGap + Math.random() * (maxGap - minGap)) / density;
+      setTimeout(function () { grainStream(minGap, maxGap); }, gap);
+    }
+    grainStream(90, 220);
+    grainStream(140, 320);
+
+    // sparse bird chirps, each from its own place in the trees
+    function bird() {
+      var now = actx.currentTime;
+      var startF = 1800 + Math.random() * 1400;
+      var notes = 1 + Math.floor(Math.random() * 3);
+      var pan = (Math.random() * 2 - 1) * 0.8;
+      for (var n = 0; n < notes; n++) {
+        var t0 = now + n * 0.16;
+        var f0 = startF * (0.9 + Math.random() * 0.2);
+        var f1 = f0 * (1.3 + Math.random() * 0.5);
+        var o = actx.createOscillator(); o.type = 'sine';
+        o.frequency.setValueAtTime(f0, t0);
+        o.frequency.exponentialRampToValueAtTime(f1, t0 + 0.08);
+        o.frequency.exponentialRampToValueAtTime(f0 * 0.85, t0 + 0.18);
+        var g = actx.createGain(); g.gain.value = 0;
+        o.connect(g);
+        connectPanned(g, pan);
+        g.gain.setValueAtTime(0, t0);
+        g.gain.linearRampToValueAtTime(0.05, t0 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.2);
+        o.start(t0); o.stop(t0 + 0.22);
+      }
+      setTimeout(bird, 4000 + Math.random() * 10000);
+    }
+    setTimeout(bird, 3000 + Math.random() * 4000);
+
+    // quiet, constant insect hum
+    var bugFilter = actx.createBiquadFilter();
+    bugFilter.type = 'bandpass';
+    bugFilter.frequency.value = 5200;
+    bugFilter.Q.value = 4;
+    var bugGain = actx.createGain();
+    bugGain.gain.value = 0.018;
+    var bugSrc = actx.createBufferSource();
+    bugSrc.buffer = noiseBuf; bugSrc.loop = true; bugSrc.playbackRate.value = 1.2;
+    bugSrc.connect(bugFilter); bugFilter.connect(bugGain); bugGain.connect(master);
+    bugSrc.start();
+
+    var bugTremolo = actx.createOscillator();
+    bugTremolo.frequency.value = 26;
+    var bugTremoloGain = actx.createGain();
+    bugTremoloGain.gain.value = 0.013;
+    bugTremolo.connect(bugTremoloGain); bugTremoloGain.connect(bugGain.gain);
+    bugTremolo.start();
+
+    // occasional cricket-like pulse trains
+    function cricket() {
+      var now = actx.currentTime;
+      var pulses = 6 + Math.floor(Math.random() * 6);
+      var f = 4200 + Math.random() * 1200;
+      for (var p = 0; p < pulses; p++) {
+        var t0 = now + p * 0.045;
+        var o = actx.createOscillator(); o.type = 'square'; o.frequency.value = f;
+        var g = actx.createGain(); g.gain.value = 0;
+        o.connect(g); g.connect(master);
+        g.gain.setValueAtTime(0, t0);
+        g.gain.linearRampToValueAtTime(0.012, t0 + 0.005);
+        g.gain.linearRampToValueAtTime(0, t0 + 0.03);
+        o.start(t0); o.stop(t0 + 0.032);
+      }
+      setTimeout(cricket, 9000 + Math.random() * 16000);
+    }
+    setTimeout(cricket, 8000 + Math.random() * 8000);
+
+    function tryResume() {
+      if (actx.state === 'suspended') actx.resume().catch(function () {});
+    }
+    tryResume();
+    document.addEventListener('click', tryResume);
+    document.addEventListener('visibilitychange', tryResume);
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>
