@@ -41,6 +41,14 @@
       "blurb": "The river as an endless painting, brushstrokes riding the flow",
       "background": "#0a1614",
       "color": "#4c8f80"
+    },
+    {
+      "key": "tidework-painted",
+      "file": "tidework-painted.html",
+      "title": "Tidework, Repainted",
+      "blurb": "The family photos as a slowly crawling painting \u00b7 experimental",
+      "background": "#0b0a10",
+      "color": "#7a6a55"
     }
   ]
 }

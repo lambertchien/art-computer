@@ -1,0 +1,446 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Tidework, Repainted</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #0b0a10; overflow: hidden; height: 100%; }
+  #c { display: block; position: absolute; inset: 0; }
+  #o { display: block; position: absolute; inset: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="o"></canvas>
+<script>
+(function () {
+  // Tidework as a painting that never finishes. Brushstroke particles drift
+  // on a slow tidal flow field and each stroke picks up whatever colour it
+  // is passing over in the source photographs, then lays it down. The paint
+  // canvas never clears, so colour accumulates on colour. The two scenes —
+  // the backyard and the family dinner — are always both present in the mix,
+  // their proportions breathing back and forth like a tide, so the picture
+  // continuously repaints itself from one into the other with no transition
+  // to catch. Nothing is ever displaced, so faces never warp.
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d', { alpha: false });
+  var overlay = document.getElementById('o');
+  var octx = overlay.getContext('2d');
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  var W = 0, H = 0;
+
+  function mulberry32(a){return function(){a|=0;a=(a+0x6D2B79F5)|0;var t=Math.imul(a^(a>>>15),1|a);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296;};}
+  var rnd = mulberry32(31337);
+  function clamp(v,lo,hi){return Math.max(lo,Math.min(hi,v));}
+  function smooth(v){return v*v*(3-2*v);}
+  function hash(n){var s=Math.sin(n*12.9898)*43758.5453;return s-Math.floor(s);}
+
+  var sources = ['photo1.jpg','photo2.jpg'];
+  var imgs = sources.map(function(){return new Image();});
+  var samples = [];
+  var ready = 0;
+  var SAMPLE_W = 420;
+
+  function buildSample(img){
+    var aspect = img.naturalHeight/img.naturalWidth;
+    var w = SAMPLE_W, h = Math.max(1, Math.round(SAMPLE_W*aspect));
+    var cv = document.createElement('canvas'); cv.width=w; cv.height=h;
+    var cx = cv.getContext('2d'); cx.drawImage(img,0,0,w,h);
+    return { data: cx.getImageData(0,0,w,h).data, w:w, h:h, img:img };
+  }
+
+  // cover-fit lookup: normalized screen point -> colour in photo i
+  function sampleColor(i,nx,ny){
+    var s = samples[i];
+    var screenAspect = W/H, photoAspect = s.w/s.h;
+    var sx, sy;
+    if (photoAspect > screenAspect) {
+      var visW = screenAspect/photoAspect;
+      sx = (0.5 - visW/2 + nx*visW)*s.w; sy = ny*s.h;
+    } else {
+      var visH = photoAspect/screenAspect;
+      sx = nx*s.w; sy = (0.5 - visH/2 + ny*visH)*s.h;
+    }
+    sx = clamp(sx|0,0,s.w-1); sy = clamp(sy|0,0,s.h-1);
+    var k = (sy*s.w + sx)*4;
+    return [s.data[k], s.data[k+1], s.data[k+2]];
+  }
+
+  // The tide: both scenes are always in the mix, their weights breathing
+  // slowly back and forth so neither ever fully wins.
+  var SCENE_CYCLE = 210;
+  function sceneWeights(t){
+    var p = (t/SCENE_CYCLE*2) % 2;
+    var w = [0,0];
+    for (var i=0;i<2;i++){
+      var d = Math.abs(p-i); d = Math.min(d, 2-d);
+      w[i] = Math.max(0, 1.15 - d);
+    }
+    var sum = w[0]+w[1];
+    return [w[0]/sum, w[1]/sum];
+  }
+  function pickScene(t){
+    var w = sceneWeights(t), r = rnd();
+    return r <= w[0] ? 0 : 1;
+  }
+
+  // A slow tidal flow — wider angular range than a river's lateral current,
+  // so strokes circulate and fold rather than all running one way.
+  function flowAngle(nx,ny,t){
+    return 0.95*Math.sin(ny*3.4 + t*0.015)
+         + 0.70*Math.sin(nx*2.8 - t*0.011 + ny*1.9)
+         + 0.35*Math.sin((nx-ny)*5.5 + t*0.007);
+  }
+
+  var particles = [];
+  var N = 240;
+
+  function spawn(p,t){
+    p.nx = rnd(); p.ny = rnd();
+    p.scene = pickScene(t);
+    p.life = 6 + rnd()*11;
+    p.age = rnd()*p.life;
+    p.speed = 34 + rnd()*62;
+    p.width = 7 + rnd()*17;
+    p.alpha = 0.30 + rnd()*0.45;
+    p.jitter = (rnd()-0.5)*26;
+    p.glint = rnd() < 0.03;
+    // the brush loads its colour where it is born and carries it
+    p.col = sampleColor(p.scene, clamp(p.nx,0,1), clamp(p.ny,0,1)).slice();
+  }
+
+  function stepAndDraw(p,t,dt){
+    p.age += dt;
+    if (p.age > p.life || p.nx < -0.05 || p.nx > 1.05 || p.ny < -0.05 || p.ny > 1.05) {
+      spawn(p,t); p.age = 0; return;
+    }
+    var a = flowAngle(p.nx,p.ny,t);
+    var dx = Math.cos(a)*p.speed*dt;
+    var dy = Math.sin(a)*p.speed*dt*0.75;
+    var x0 = p.nx*W, y0 = p.ny*H;
+    p.nx += dx/W; p.ny += dy/H;
+    var x1 = p.nx*W, y1 = p.ny*H;
+
+    // The brush carries the colour it was loaded with and only slowly
+    // picks up the colour it is passing over. That lag is what makes the
+    // brushwork visible: paint from where the stroke began gets dragged
+    // along the flow into somewhere new, instead of each stroke quietly
+    // repainting exactly the colour already underneath it.
+    var local = sampleColor(p.scene, clamp(p.nx,0,1), clamp(p.ny,0,1));
+    var mix = 0.0010;
+    p.col[0] += (local[0]-p.col[0])*mix;
+    p.col[1] += (local[1]-p.col[1])*mix;
+    p.col[2] += (local[2]-p.col[2])*mix;
+    var r = clamp(p.col[0]+p.jitter,0,255)|0;
+    var g = clamp(p.col[1]+p.jitter,0,255)|0;
+    var b = clamp(p.col[2]+p.jitter,0,255)|0;
+
+    var fade = Math.min(smooth(clamp(p.age/0.9,0,1)), smooth(clamp((p.life-p.age)/0.9,0,1)));
+
+    ctx.strokeStyle = 'rgba('+r+','+g+','+b+','+(p.alpha*fade)+')';
+    ctx.lineWidth = p.width;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x0,y0); ctx.lineTo(x1,y1); ctx.stroke();
+
+    if (p.glint) {
+      ctx.strokeStyle = 'rgba(255,248,228,'+(0.09*fade)+')';
+      ctx.lineWidth = p.width*0.45;
+      ctx.beginPath(); ctx.moveTo(x0,y0-p.width*0.3); ctx.lineTo(x1,y1-p.width*0.3); ctx.stroke();
+    }
+  }
+
+  // ---- the flying lobster (drawn on the OVERLAY, which clears each frame,
+  // so it never smears permanent paint across the picture) ----
+  function drawLobster(g, flap) {
+    g.save();
+    g.lineJoin = 'round';
+    g.lineWidth = 1.4;
+    var body='#e8552f', dark='#8f3016';
+    function wing(ox,oy,ph){
+      g.save(); g.translate(ox,oy); g.rotate(-0.15);
+      g.scale(1, 0.35 + Math.abs(Math.sin(ph))*0.55);
+      g.beginPath(); g.ellipse(0,0,25,13,0,0,Math.PI*2);
+      g.fillStyle='rgba(255,255,255,0.55)'; g.strokeStyle='rgba(255,255,255,0.85)';
+      g.fill(); g.stroke(); g.restore();
+    }
+    wing(-2,-18,flap); wing(-9,-19,flap+0.7);
+    g.strokeStyle=dark; g.lineWidth=1.3;
+    g.beginPath(); g.moveTo(20,-6); g.quadraticCurveTo(-8,-30,-38,-18); g.stroke();
+    g.beginPath(); g.moveTo(20,-2); g.quadraticCurveTo(-2,-24,-28,-12); g.stroke();
+    g.beginPath(); g.moveTo(-52,-6); g.lineTo(-76,-15); g.lineTo(-70,0); g.lineTo(-76,15); g.lineTo(-52,6);
+    g.closePath(); g.fillStyle=body; g.strokeStyle=dark; g.fill(); g.stroke();
+    var segX=[-53,-37,-21,-5,12], segRX=[15,16,16,15,14], segRY=[10,13,15,15,13];
+    for (var i=0;i<segX.length;i++){
+      g.beginPath(); g.ellipse(segX[i],0,segRX[i],segRY[i],0,0,Math.PI*2);
+      g.fillStyle=body; g.strokeStyle=dark; g.fill(); g.stroke();
+    }
+    g.strokeStyle=dark; g.lineWidth=1;
+    for (var lx=-44; lx<=4; lx+=12){
+      g.beginPath(); g.moveTo(lx,10); g.quadraticCurveTo(lx-3,20,lx-8,24); g.stroke();
+    }
+    g.strokeStyle=dark; g.lineWidth=1.6;
+    g.beginPath(); g.moveTo(24,-6); g.lineTo(30,-17); g.stroke();
+    g.beginPath(); g.arc(30,-17,3,0,Math.PI*2); g.fillStyle='#2a1208'; g.fill();
+    function claw(oy,size,ang){
+      g.save(); g.translate(35,oy); g.rotate(ang); g.scale(size,size);
+      g.beginPath(); g.ellipse(-6,0,11,8,0,0,Math.PI*2);
+      g.fillStyle=body; g.strokeStyle=dark; g.fill(); g.stroke();
+      g.beginPath(); g.moveTo(2,-1); g.quadraticCurveTo(15,-11,27,-4); g.quadraticCurveTo(16,-2,6,2);
+      g.closePath(); g.fill(); g.stroke();
+      g.beginPath(); g.moveTo(2,1); g.quadraticCurveTo(15,11,27,4); g.quadraticCurveTo(16,2,6,-2);
+      g.closePath(); g.fill(); g.stroke(); g.restore();
+    }
+    claw(-15,1.15,-0.18); claw(15,0.85,0.18);
+    g.restore();
+  }
+
+  function drawFlyby(t){
+    var CYCLE = 220, FLIGHT = 100;
+    var cycleIndex = Math.floor(t/CYCLE);
+    var ct = t - cycleIndex*CYCLE;
+    if (ct >= FLIGHT) return;
+    var progress = ct/FLIGHT;
+    var dirSign = (cycleIndex % 2 === 0) ? 1 : -1;
+    var seed = hash(cycleIndex*7.31 + 1);
+    var startX = dirSign > 0 ? -0.18*W : 1.18*W;
+    var endX   = dirSign > 0 ? 1.18*W : -0.18*W;
+    var lx = startX + (endX-startX)*progress;
+    var baseY = H*(0.16 + 0.45*seed);
+    var ly = baseY + Math.sin(progress*Math.PI*2.4 + seed*10)*H*0.06;
+    var bank = Math.cos(progress*Math.PI*2.4 + seed*10)*0.22*dirSign;
+    var fade = Math.min(smooth(clamp(progress/0.08,0,1)), smooth(clamp((1-progress)/0.08,0,1)));
+    var size = (0.85 + 0.3*hash(cycleIndex*3.1)) * Math.min(W,H) * 0.0016;
+
+    octx.save();
+    octx.globalAlpha = fade;
+    octx.shadowColor = 'rgba(0,0,0,0.35)';
+    octx.shadowBlur = 16;
+    octx.translate(lx, ly);
+    octx.rotate(bank);
+    octx.scale(dirSign*size, size);
+    drawLobster(octx, t*2.6 + seed*6);
+    octx.restore();
+    octx.globalAlpha = 1;
+  }
+
+  var grainPattern = null;
+  function makeGrain(){
+    var g=document.createElement('canvas'); g.width=128; g.height=128;
+    var gc=g.getContext('2d'); var id=gc.createImageData(128,128);
+    for (var i=0;i<id.data.length;i+=4){var v=128+(rnd()-0.5)*30;id.data[i]=id.data[i+1]=id.data[i+2]=v;id.data[i+3]=255;}
+    gc.putImageData(id,0,0); return octx.createPattern(g,'repeat');
+  }
+
+  // A deliberately SOFT rendering of the photo blend: drawn via a small
+  // offscreen buffer and scaled back up, which throws away fine detail.
+  // The strokes are the subject here — a crisp photograph underneath
+  // fights them and makes the result read as "specks on a photo".
+  var soft = document.createElement('canvas');
+  var softCtx = soft.getContext('2d');
+
+  function blendPhotos(alphaScale, t){
+    var w = sceneWeights(t);
+    var sw = 260, sh = Math.max(1, Math.round(260 * H / W));
+    soft.width = sw; soft.height = sh;
+    softCtx.clearRect(0,0,sw,sh);
+    for (var i=0;i<2;i++){
+      if (w[i] < 0.03) continue;
+      var img = samples[i].img;
+      var bufAspect = sw/sh, photoAspect = img.naturalWidth/img.naturalHeight;
+      var dw, dh;
+      if (photoAspect > bufAspect) { dh = sh; dw = sh*photoAspect; }
+      else { dw = sw; dh = sw/photoAspect; }
+      softCtx.globalAlpha = w[i];
+      softCtx.drawImage(img, (sw-dw)/2, (sh-dh)/2, dw, dh);
+    }
+    softCtx.globalAlpha = 1;
+    ctx.globalAlpha = alphaScale;
+    ctx.drawImage(soft, 0, 0, W, H);
+    ctx.globalAlpha = 1;
+  }
+
+  function underpaint(t){
+    ctx.fillStyle = '#0b0a10';
+    ctx.fillRect(0,0,W,H);
+    blendPhotos(0.95, t);
+  }
+
+  var vignette = null;
+  var started = false;
+  var t0 = 0;
+
+  function resize(){
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W*dpr); canvas.height = Math.round(H*dpr);
+    canvas.style.width = W+'px'; canvas.style.height = H+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    overlay.width = Math.round(W*dpr); overlay.height = Math.round(H*dpr);
+    overlay.style.width = W+'px'; overlay.style.height = H+'px';
+    octx.setTransform(dpr,0,0,dpr,0,0);
+
+    grainPattern = makeGrain();
+    vignette = octx.createRadialGradient(W/2,H/2,Math.min(W,H)*0.42,W/2,H/2,Math.max(W,H)*0.78);
+    vignette.addColorStop(0,'rgba(0,0,0,0)');
+    vignette.addColorStop(1,'rgba(4,6,12,0.28)');
+
+    if (started) {
+      var t = (performance.now()-t0)/1000;
+      underpaint(t);
+      for (var i=0;i<particles.length;i++) spawn(particles[i], t);
+    }
+  }
+  window.addEventListener('resize', resize);
+
+  var lastDraw = -999;
+
+  function tick(now){
+    if (now - lastDraw < 32) { requestAnimationFrame(tick); return; }
+    var dt = clamp((now-lastDraw)/1000, 0.01, 0.1);
+    lastDraw = now;
+    var t = (now-t0)/1000;
+
+    // a faint whisper of the soft photo blend under each frame keeps the
+    // painting anchored and lets a receding scene truly leave, but kept
+    // low enough that the brushwork always stays the dominant surface
+    blendPhotos(0.00004, t);
+
+    for (var i=0;i<particles.length;i++) stepAndDraw(particles[i], t, dt);
+
+    // overlay clears every frame: lobster + vignette + living grain
+    octx.clearRect(0,0,W,H);
+    drawFlyby(t);
+    octx.fillStyle = vignette;
+    octx.fillRect(0,0,W,H);
+    octx.globalAlpha = 0.04;
+    octx.fillStyle = grainPattern;
+    octx.fillRect(0,0,W,H);
+    octx.globalAlpha = 1;
+
+    requestAnimationFrame(tick);
+  }
+
+  function onLoaded(){
+    ready++;
+    if (ready !== imgs.length) return;
+    for (var i=0;i<imgs.length;i++) samples.push(buildSample(imgs[i]));
+    started = true;
+    t0 = performance.now();
+    resize();
+    underpaint(0);
+    for (var i=0;i<N;i++){ var p={}; spawn(p,0); particles.push(p); }
+    // Prime strokes synchronously so the kiosk's load-time snapshot already
+    // shows the painting underway. ?prime=N simulates N frames instead —
+    // used to preview how the painting looks after a long run.
+    var primeFrames = 240;
+    var pm = /[?&]prime=(\d+)/.exec(location.search);
+    if (pm) primeFrames = Math.min(20000, parseInt(pm[1], 10));
+    for (var f=0; f<primeFrames; f++){
+      var pt = f*0.033;
+      blendPhotos(0.00004, pt);   // same faint anchor the live loop applies
+      for (var i=0;i<particles.length;i++) stepAndDraw(particles[i], pt, 0.033);
+    }
+    lastDraw = performance.now() - 33;
+    tick(performance.now());
+  }
+  imgs.forEach(function(img,i){ img.onload = onLoaded; img.src = sources[i]; });
+})();
+
+// --- Warm ambient score: sustained major chords + sparse music-box plucks ---
+(function () {
+  try {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    var actx = new AC();
+
+    var limiter = actx.createDynamicsCompressor();
+    limiter.threshold.value = -9; limiter.knee.value = 8; limiter.ratio.value = 12;
+    limiter.attack.value = 0.004; limiter.release.value = 0.25;
+    limiter.connect(actx.destination);
+
+    var master = actx.createGain();
+    master.gain.value = 0;
+    master.connect(limiter);
+    master.gain.setTargetAtTime(1.5, actx.currentTime + 1, 4);
+
+    var delay = actx.createDelay(2.0); delay.delayTime.value = 0.55;
+    var feedback = actx.createGain(); feedback.gain.value = 0.35;
+    var delayFilter = actx.createBiquadFilter(); delayFilter.type='lowpass'; delayFilter.frequency.value=2200;
+    delay.connect(delayFilter); delayFilter.connect(feedback); feedback.connect(delay); delay.connect(master);
+
+    var dry = actx.createGain(); dry.gain.value = 1;
+    dry.connect(master); dry.connect(delay);
+
+    var padGain = actx.createGain(); padGain.gain.value = 0.14;
+    var padFilter = actx.createBiquadFilter(); padFilter.type='lowpass'; padFilter.frequency.value=1700;
+    padGain.connect(padFilter); padFilter.connect(dry);
+
+    var chords = [
+      [130.81,164.81,196.00,261.63], // C major
+      [110.00,138.59,164.81,220.00], // A major
+      [174.61,220.00,261.63,349.23], // F major
+      [196.00,246.94,293.66,392.00]  // G major
+    ];
+
+    function startPadChord(freqs){
+      var bank=[];
+      freqs.forEach(function(f,i){
+        var o1=actx.createOscillator(); o1.type='sine'; o1.frequency.value=f;
+        var o2=actx.createOscillator(); o2.type='triangle'; o2.frequency.value=f*1.003;
+        var g=actx.createGain(); g.gain.value=0;
+        o1.connect(g); o2.connect(g); g.connect(padGain);
+        o1.start(); o2.start();
+        g.gain.setTargetAtTime(0.22, actx.currentTime + i*0.4, 3);
+        bank.push({o1:o1,o2:o2,g:g});
+      });
+      return bank;
+    }
+    function stopPadChord(bank){
+      bank.forEach(function(v){
+        v.g.gain.setTargetAtTime(0, actx.currentTime, 2.5);
+        setTimeout(function(){ try{v.o1.stop();v.o2.stop();}catch(e){} }, 6000);
+      });
+    }
+
+    var chordIdx = 0;
+    var currentBank = startPadChord(chords[chordIdx]);
+    function cycleChord(){
+      var old = currentBank;
+      chordIdx = (chordIdx+1) % chords.length;
+      currentBank = startPadChord(chords[chordIdx]);
+      stopPadChord(old);
+      setTimeout(cycleChord, 26000 + Math.random()*18000);
+    }
+    setTimeout(cycleChord, 34000 + Math.random()*14000);
+
+    var pluckGain = actx.createGain(); pluckGain.gain.value = 0.5;
+    pluckGain.connect(dry);
+    var scale = [261.63,293.66,329.63,392.00,440.00,523.25,587.33,659.25,783.99,880.00,1046.50];
+
+    function pluck(){
+      var f = scale[Math.floor(Math.random()*scale.length)];
+      var o=actx.createOscillator(); o.type='sine'; o.frequency.value=f;
+      var o2=actx.createOscillator(); o2.type='sine'; o2.frequency.value=f*2;
+      var g=actx.createGain(); g.gain.value=0;
+      var g2=actx.createGain(); g2.gain.value=0;
+      o.connect(g); g.connect(pluckGain);
+      o2.connect(g2); g2.connect(pluckGain);
+      var now=actx.currentTime;
+      g.gain.setValueAtTime(0,now); g.gain.linearRampToValueAtTime(0.18,now+0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001,now+1.5);
+      g2.gain.setValueAtTime(0,now); g2.gain.linearRampToValueAtTime(0.08,now+0.015);
+      g2.gain.exponentialRampToValueAtTime(0.0001,now+0.9);
+      o.start(now); o2.start(now); o.stop(now+1.6); o2.stop(now+1.0);
+      setTimeout(pluck, 1100 + Math.random()*2200);
+    }
+    setTimeout(pluck, 1200 + Math.random()*1500);
+
+    function tryResume(){ if(actx.state==='suspended') actx.resume().catch(function(){}); }
+    tryResume();
+    document.addEventListener('click', tryResume);
+    document.addEventListener('visibilitychange', tryResume);
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>
