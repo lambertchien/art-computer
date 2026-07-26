@@ -10,11 +10,12 @@ tidework.html      "Tidework" — your two family/backyard photos, painterly,
                     with the slow tidal crossfade + the flying lobster.
                     Uses: photo1.jpg, photo2.jpg
 
-giverny.html       "Giverny, Adrift" — Monet-inspired water lily pond.
-                    Fully self-contained (no image files needed).
-
 current-river.html "Current" — the four river/fly-fishing photos, painterly
                     tile-blend, with the flowing-river soundscape.
+                    Uses: river1.jpg, river2.jpg, river3.jpg, river4.jpg
+
+river-painted.html "Current, Repainted" — the same river photos as an endless
+                    painting; brushstrokes ride the flow and never finish it.
                     Uses: river1.jpg, river2.jpg, river3.jpg, river4.jpg
 
 rose-muse.html     "Rose Muse at the Table" — Picasso-style cubist scene
