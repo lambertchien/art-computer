@@ -19,35 +19,68 @@ On any phone/laptop/tablet on your home WiFi, open:
       http://Lambertde-MacBook-Pro.local:8080
    (or if that doesn't resolve:  http://192.168.68.141:8080 )
 
-Tap a piece → it appears on the frame a few seconds later. That's it.
+Tap a piece → it appears on the frame a few seconds later.
 
-The control panel starts automatically whenever your Mac is on (it's a
-background "LaunchAgent"), so you don't have to launch anything.
+The control panel starts automatically whenever your Mac is on (a
+background "LaunchAgent"), so there's nothing to launch. It reads
+artworks.json fresh on each load, so new pieces show up by themselves.
 
 
-THE FOUR PIECES
----------------
-   Tidework            family moments + flying lobster
-   Giverny, Adrift     Monet water-lily pond
-   Current             the river / fly-fishing scenes
+PUBLISHING A NEW ARTWORK  (the one command that does everything)
+---------------------------------------------------------------
+When a new piece is finished, run:
+
+   ~/Documents/ArtComputer/publish-art.sh \
+       --file /path/to/newpiece.html \
+       --key  short-name \
+       --title "Nice Title" \
+       --blurb "one line describing it" \
+       --bg "#101020" --color "#8899aa" \
+       --image /path/to/any-photo-it-uses.jpg
+
+That single command:
+   1. copies the artwork (+ images) into ~/Documents/ArtComputer
+   2. registers it in artworks.json  → appears in the phone remote
+   3. commits + pushes to GitHub     → plays even with the Mac off
+   4. reloads the control panel
+   5. casts it to the frame (add --no-cast to skip this)
+
+Options:
+   --key      lowercase letters/numbers/dashes; becomes the filename & URL
+   --bg       page background the frame shows behind the art
+   --color    the little dot colour in the remote
+   --image    repeat once per image file the artwork loads
+   --no-cast  publish without immediately displaying it
+
+Re-running with an existing --key updates that piece in place.
+
+
+THE PIECES
+----------
+   Tidework                 family moments + flying lobster
+   Giverny, Adrift          Monet water-lily pond
+   Current                  the river / fly-fishing scenes
    Rose Muse at the Table   cubist sunset dinner + fusion jazz
+   Current, Repainted       the river as an endless painting
+
+(The live list always lives in artworks.json.)
 
 
 WHERE THINGS LIVE
 -----------------
-   ~/Documents/ArtComputer/                 <- your master copies (this folder)
+   ~/Documents/ArtComputer/                 <- your master copies + git repo
        *.html, *.jpg                        the artworks + photos
        index.html                           the online gallery page
-       cast-art.sh                          command-line switcher (see below)
-   ~/Library/Application Support/ArtComputer/   <- the running control panel
-       control-panel.py, cast-art.sh
+       artworks.json                        THE list of pieces (source of truth)
+       publish-art.sh                       one-command publisher
+       control-panel.py                     the remote (master copy)
+   ~/Library/Application Support/ArtComputer/   <- the RUNNING control panel
+       control-panel.py, artworks.json, .playlists/, .panel.log
    ~/Library/LaunchAgents/com.lambert.artcomputer-panel.plist   <- auto-start
 
-
-SWITCHING FROM THE TERMINAL (optional, instead of the web remote)
------------------------------------------------------------------
-   ~/Documents/ArtComputer/cast-art.sh giverny
-   (choices: tidework | giverny | river | muse)
+Note: the running panel lives in Application Support because macOS blocks
+background agents from reading ~/Documents. publish-art.sh keeps the two
+copies in sync automatically.
 
 
 TURN THE CONTROL PANEL OFF / ON
@@ -59,9 +92,12 @@ TURN THE CONTROL PANEL OFF / ON
 NOTES
 -----
 - The frame has a sleep schedule (about 22:00-07:00); it can't be switched
-  while asleep. If a switch says the device is unreachable, it's usually
-  asleep or the Mac is off/off-WiFi.
-- Auto-rotation (cycling the pieces on a timer, hands-free) is NOT set up
-  but is easy to add if you'd like it.
-- Adding NEW artworks later = drop the file in ~/Documents/ArtComputer,
-  push to the GitHub repo, and add it to cast-art.sh + control-panel.py.
+  while asleep. If a switch says "device unreachable", it's usually asleep,
+  or the Mac is off / not on the home WiFi.
+- GitHub Pages takes ~30-60 seconds to serve a newly pushed file. If a
+  freshly published piece shows blank, wait a moment and cast it again.
+- The public gallery page is VIEW-ONLY. It cannot switch the frame — only
+  the :8080 remote can (that's deliberate: nobody outside your home can
+  change your display).
+- Auto-rotation (cycling pieces on a timer) is not set up, but is easy to
+  add if you want it.

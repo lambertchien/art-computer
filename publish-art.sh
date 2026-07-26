@@ -16,7 +16,7 @@
 #                    --blurb "Slow light over the bay" --bg "#101020" --image /tmp/bay.jpg
 
 set -euo pipefail
-export PATH="$HOME/.npm-global/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="$HOME/.npm-global/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 DIR="$HOME/Documents/ArtComputer"
 APP="$HOME/Library/Application Support/ArtComputer"
