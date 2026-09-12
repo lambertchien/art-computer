@@ -47,6 +47,10 @@ background:#2a2521;border:1px solid var(--line);color:var(--ink);padding:12px 18
 font-size:14px;transition:.25s;pointer-events:none;max-width:88%}
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 footer{text-align:center;color:var(--dim);font-size:12px;padding:0 20px 40px;line-height:1.6}
+.vol{max-width:608px;margin:6px auto 22px;padding:16px 18px;background:var(--card);border:1px solid var(--line);border-radius:16px}
+.vol-row{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.vol-label{font-size:15px;font-weight:600}.vol-val{font-size:14px;color:var(--dim);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:#f26a1b;height:28px}
 </style></head><body>
 <header><h1>Art Computer</h1><p>Tap a piece to display it on the frame</p></header>
 <nav class="tabs" aria-label="Artwork source">
@@ -56,6 +60,10 @@ footer{text-align:center;color:var(--dim);font-size:12px;padding:0 20px 40px;lin
 <div id="claude" class="wrap tab-panel active">__CARDS__</div>
 <div id="codex" class="wrap tab-panel"><p class="d">Loading private artworks…</p></div>
 <div id="toast"></div>
+<div class="vol">
+  <div class="vol-row"><span class="vol-label">🔈 Frame volume</span><span class="vol-val" id="volVal">…</span></div>
+  <input type="range" id="vol" min="0" max="100" step="1" value="0" aria-label="Frame volume">
+</div>
 <footer>Home remote · works on this WiFi while your Mac is on</footer>
 <script>
 let busy=false;
@@ -115,6 +123,15 @@ async function castCodex(a){
   finally{busy=false;document.querySelectorAll('button.card').forEach(function(b){b.disabled=false;});}
 }
 loadCodex();
+// ---- frame volume slider ----
+(function(){
+  const s=document.getElementById('vol'), v=document.getElementById('volVal');
+  let timer=null, pending=null;
+  fetch('/volume').then(r=>r.json()).then(j=>{ if(j.ok&&j.volume!=null){s.value=j.volume;v.textContent=j.volume+'%';} else v.textContent='—'; }).catch(()=>{v.textContent='—';});
+  s.addEventListener('input',()=>{ v.textContent=s.value+'%'; pending=s.value; clearTimeout(timer);
+    timer=setTimeout(async()=>{ try{const r=await fetch('/volume?percent='+pending);const j=await r.json();
+      if(!j.ok) toast('Could not set volume — is the frame awake?',false);}catch(e){toast('Could not reach the control panel',false);} },220); });
+})();
 </script></body></html>"""
 
 def render():
@@ -172,6 +189,39 @@ def cast_art(key):
     except Exception as e:
         return False, str(e)
 
+# ---- device volume (the frame's own system volume; affects every artwork) ----
+FF_CONFIG = os.path.expanduser("~/.config/ff-cli/config.json")
+def device_host():
+    try:
+        c = json.load(open(FF_CONFIG))
+        return c["ff1Devices"]["devices"][0]["host"].rstrip("/")
+    except Exception:
+        return None
+
+def device_cmd(command, request):
+    """POST a command to the frame's local control API; returns parsed JSON or None."""
+    import urllib.request
+    host = device_host()
+    if not host:
+        return None
+    req = urllib.request.Request(f"{host}/api/cast",
+        data=json.dumps({"command": command, "request": request}).encode(),
+        headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.loads(r.read().decode() or "{}")
+    except Exception:
+        return None
+
+def get_volume():
+    d = device_cmd("getDeviceStatus", {})
+    return None if not d else d.get("volume")
+
+def set_volume(percent):
+    percent = max(0, min(100, int(percent)))
+    d = device_cmd("setVolume", {"percent": percent})   # field verified against the device
+    return bool(d and d.get("ok")), percent
+
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def _send(self, code, body, ctype="text/html; charset=utf-8"):
@@ -189,6 +239,15 @@ class H(http.server.BaseHTTPRequestHandler):
             key = urllib.parse.parse_qs(u.query).get("art", [""])[0]
             ok, err = cast_art(key)
             self._send(200, json.dumps({"ok": ok, "error": err}), "application/json")
+            return
+        if u.path == "/volume":
+            q = urllib.parse.parse_qs(u.query)
+            if "percent" in q:
+                ok, pct = set_volume(q["percent"][0])
+                self._send(200, json.dumps({"ok": ok, "volume": pct}), "application/json")
+            else:
+                v = get_volume()
+                self._send(200, json.dumps({"ok": v is not None, "volume": v}), "application/json")
             return
         self._send(404, "not found")
 
