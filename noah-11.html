@@ -208,14 +208,18 @@
     // a thin cream highlight on top
     ctx.lineWidth = fs*0.025; ctx.strokeStyle = 'rgba(255,244,228,0.55)'; ctx.strokeText(msg, 0, -fs*0.012);
 
-    // NOAH, letter-spaced, underneath
-    var fs2 = Math.round(MD*0.040);
-    ctx.font = '800 ' + fs2 + 'px "Helvetica Neue", Arial, sans-serif';
+    // NOAH, letter-spaced, underneath — larger, with a warm gold-to-cream
+    // fill so it holds its own next to the message without shouting
+    var fs2 = Math.round(MD*0.058);
+    ctx.font = '900 ' + fs2 + 'px "Arial Black", Impact, "Helvetica Neue", Arial, sans-serif';
     var name = 'N O A H';
-    ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = fs2*0.4;
-    ctx.lineWidth = fs2*0.14; ctx.strokeStyle = INK; ctx.strokeText(name, 0, fs*0.95);
+    var ny = fs*1.02;
+    ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = fs2*0.4; ctx.shadowOffsetY = fs2*0.06;
+    ctx.lineWidth = fs2*0.16; ctx.strokeStyle = INK; ctx.strokeText(name, 0, ny);
     ctx.shadowColor = 'transparent';
-    ctx.fillStyle = CREAM; ctx.fillText(name, 0, fs*0.95);
+    var ng = ctx.createLinearGradient(0, ny-fs2*0.5, 0, ny+fs2*0.5);
+    ng.addColorStop(0, CREAM); ng.addColorStop(1, GOLD);
+    ctx.fillStyle = ng; ctx.fillText(name, 0, ny);
     ctx.restore();
   }
 
