@@ -29,6 +29,12 @@ font-family:ui-rounded,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-s
 header{padding:34px 20px 8px;text-align:center}h1{margin:0;font-size:26px;font-weight:650}
 header p{margin:8px 0 0;color:var(--dim);font-size:14px}
 .wrap{max-width:640px;margin:18px auto 40px;padding:0 16px;display:grid;gap:14px}
+.tabs{max-width:608px;margin:18px auto 4px;padding:4px;display:grid;grid-template-columns:1fr 1fr;
+gap:4px;background:#0b0a09;border:1px solid var(--line);border-radius:14px}
+.tab-button{appearance:none;border:0;border-radius:10px;padding:11px 8px;background:transparent;
+color:var(--dim);font:600 14px ui-rounded,-apple-system,"Segoe UI",Roboto,sans-serif}
+.tab-button.active{background:var(--card);color:var(--ink)}
+.tab-panel{display:none}.tab-panel.active{display:grid}
 button.card{appearance:none;text-align:left;cursor:pointer;color:inherit;background:var(--card);
 border:1px solid var(--line);border-radius:16px;padding:18px;display:flex;align-items:center;gap:16px;
 transition:transform .12s ease,border-color .12s;width:100%}
@@ -43,7 +49,12 @@ font-size:14px;transition:.25s;pointer-events:none;max-width:88%}
 footer{text-align:center;color:var(--dim);font-size:12px;padding:0 20px 40px;line-height:1.6}
 </style></head><body>
 <header><h1>Art Computer</h1><p>Tap a piece to display it on the frame</p></header>
-<div class="wrap">__CARDS__</div>
+<nav class="tabs" aria-label="Artwork source">
+  <button class="tab-button active" data-tab="claude">Claude</button>
+  <button class="tab-button" data-tab="codex">ArtwithCodex</button>
+</nav>
+<div id="claude" class="wrap tab-panel active">__CARDS__</div>
+<div id="codex" class="wrap tab-panel"><p class="d">Loading private artworks…</p></div>
 <div id="toast"></div>
 <footer>Home remote · works on this WiFi while your Mac is on</footer>
 <script>
@@ -60,6 +71,50 @@ async function cast(art,name){
   catch(e){toast('Could not reach the control panel',false);}
   finally{busy=false;document.querySelectorAll('button.card').forEach(b=>b.disabled=false);}
 }
+document.querySelectorAll('.tab-button').forEach(function(button){
+  button.addEventListener('click',function(){
+    document.querySelectorAll('.tab-button').forEach(function(b){b.classList.remove('active');});
+    document.querySelectorAll('.tab-panel').forEach(function(p){p.classList.remove('active');});
+    button.classList.add('active');
+    document.getElementById(button.dataset.tab).classList.add('active');
+  });
+});
+function codexCard(a){
+  const button=document.createElement('button');button.className='card';
+  const dot=document.createElement('span');dot.className='dot';dot.style.background=a.color||'#4c8f80';
+  const text=document.createElement('span');
+  const title=document.createElement('p');title.className='t';title.textContent=a.title||a.file;
+  const blurb=document.createElement('p');blurb.className='d';
+  blurb.textContent=a.blurb||'Private · served from this Mac';
+  text.append(title,blurb);button.append(dot,text);
+  button.addEventListener('click',function(){castCodex(a);});
+  return button;
+}
+async function loadCodex(){
+  const panel=document.getElementById('codex');
+  try{
+    const base='http://'+location.hostname+':8765';
+    const r=await fetch(base+'/health');const j=await r.json();
+    panel.textContent='';
+    (j.artworks||[]).forEach(function(a){panel.appendChild(codexCard(a));});
+    if(!j.artworks||!j.artworks.length)panel.innerHTML='<p class="d">No private artworks yet.</p>';
+  }catch(e){panel.innerHTML='<p class="d">Private ArtwithCodex service is unavailable.</p>';}
+}
+async function castCodex(a){
+  if(busy)return;busy=true;
+  document.querySelectorAll('button.card').forEach(function(b){b.disabled=true;});
+  toast('Sending "'+(a.title||a.file)+'" to the frame…',true);
+  try{
+    const base='http://'+location.hostname+':8765';
+    const q=new URLSearchParams({
+      file:a.file,title:a.title||a.file,background:a.background||'#07110d'
+    });
+    const r=await fetch(base+'/cast?'+q);const j=await r.json();
+    toast(j.ok?('Now playing: '+(a.title||a.file)):('Failed: '+(j.error||'unknown')),j.ok);
+  }catch(e){toast('Could not reach the private ArtwithCodex service',false);}
+  finally{busy=false;document.querySelectorAll('button.card').forEach(function(b){b.disabled=false;});}
+}
+loadCodex();
 </script></body></html>"""
 
 def render():

@@ -1,0 +1,331 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Noah, Eleven</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #12090a; overflow: hidden; height: 100%; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(function () {
+  // A birthday piece for Noah. His photos blend into one another with the
+  // same tile-crossfade as Tidework (straight rectangular tiles — faces are
+  // never warped), while confetti in Taipei Tigers colours drifts down,
+  // a jersey-number "11" floats behind the message, and now and then a
+  // basketball bounces across the bottom of the frame.
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d', { alpha: false });
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  var W = 0, H = 0, MD = 1;
+
+  function mulberry32(a){return function(){a|=0;a=(a+0x6D2B79F5)|0;var t=Math.imul(a^(a>>>15),1|a);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296;};}
+  var rnd = mulberry32(1111);
+  function clamp(v,lo,hi){return Math.max(lo,Math.min(hi,v));}
+  function smooth(v){return v*v*(3-2*v);}
+
+  // Tigers palette
+  var ORANGE = '#f26a1b', GOLD = '#ffc24a', CREAM = '#fff4e4', INK = '#14090a';
+  var CONFETTI = ['#f26a1b','#ffc24a','#fff4e4','#ffffff','#e84d0f','#ffd98a'];
+
+  // photos + where the face sits vertically (0..1) so cover-cropping to a
+  // square keeps it in frame
+  var PHOTOS = [
+    { src: 'noah3.jpg', focus: 0.34 },   // the action shot — leads
+    { src: 'noah1.jpg', focus: 0.40 },
+    { src: 'noah2.jpg', focus: 0.36 }
+  ];
+  var imgs = [], ready = 0;
+
+  // ---------- cover-fit with a focus point ----------
+  function coverRect(img, focusY, zoom){
+    var iw = img.naturalWidth, ih = img.naturalHeight;
+    var ia = iw/ih, sa = W/H;
+    var bw, bh;
+    if (ia > sa) { bh = ih; bw = ih*sa; } else { bw = iw; bh = iw/sa; }
+    var w = bw/zoom, h = bh/zoom;
+    var sx = clamp((iw - w)/2, 0, Math.max(0, iw-w));
+    var sy = clamp(focusY*ih - h/2, 0, Math.max(0, ih-h));
+    return { sx:sx, sy:sy, sw:w, sh:h };
+  }
+  function getCover(i, t){
+    var zoom = 1.04 + 0.05*(0.5+0.5*Math.sin(t*0.05 + i*2.1));
+    return coverRect(imgs[i], PHOTOS[i].focus, zoom);
+  }
+
+  // ---------- tile blend (the Tidework engine) ----------
+  var cols=0, rows=0, tileW=0, tileH=0, TILE=64;
+  function drawTileBlend(a, b, ca, cb, t){
+    ctx.globalAlpha = 1;
+    ctx.drawImage(a, ca.sx, ca.sy, ca.sw, ca.sh, 0, 0, W, H);
+    var angle = t*0.004;
+    var dirX = Math.cos(angle), dirY = Math.sin(angle);
+    var freq = 2.0 + 0.7*Math.sin(t*0.0008);
+    for (var r=0; r<rows; r++){
+      var ny = r/rows, ty = r*tileH;
+      for (var c=0; c<cols; c++){
+        var nx = c/cols;
+        var phase = ((nx-0.5)*dirX + (ny-0.5)*dirY)*freq*Math.PI*2;
+        var raw = 0.6*Math.sin(t*0.09 + phase) + 0.4*Math.sin(t*0.03 - phase*1.6);
+        var al = smooth(clamp(raw*0.5+0.5, 0, 1));
+        if (al < 0.02) continue;
+        var tx = c*tileW;
+        ctx.globalAlpha = al;
+        ctx.drawImage(b, cb.sx + (tx/W)*cb.sw, cb.sy + (ty/H)*cb.sh, (tileW/W)*cb.sw, (tileH/H)*cb.sh,
+                      tx, ty, tileW+0.5, tileH+0.5);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // rotate through photos as overlapping pairs, with a cross-dissolve handoff
+  var PAIR_TIME = 28, BOUNDARY = 9;
+  function pairs(){ var p=[]; for (var i=0;i<imgs.length;i++) p.push([i,(i+1)%imgs.length]); return p; }
+  function drawPair(pi, t){
+    var P = pairs(); var pr = P[pi % P.length];
+    drawTileBlend(imgs[pr[0]], imgs[pr[1]], getCover(pr[0],t), getCover(pr[1],t), t);
+  }
+  function drawPhotos(t){
+    if (imgs.length === 1) { var c0=getCover(0,t); ctx.drawImage(imgs[0], c0.sx,c0.sy,c0.sw,c0.sh, 0,0,W,H); return; }
+    var n = pairs().length;
+    var pi = Math.floor(t/PAIR_TIME) % n, local = t % PAIR_TIME;
+    drawPair(pi, t);
+    if (local > PAIR_TIME - BOUNDARY){
+      ctx.globalAlpha = smooth((local - (PAIR_TIME-BOUNDARY))/BOUNDARY);
+      drawPair((pi+1)%n, t);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // ---------- confetti ----------
+  var confetti = [];
+  function initConfetti(){
+    confetti = [];
+    for (var i=0;i<110;i++){
+      confetti.push({
+        x: rnd(), y: rnd(), s: (4+rnd()*9), col: CONFETTI[Math.floor(rnd()*CONFETTI.length)],
+        vy: 0.018+rnd()*0.03, sway: 0.008+rnd()*0.02, ph: rnd()*Math.PI*2, rot: rnd()*Math.PI,
+        spin: (rnd()-0.5)*3, shape: rnd()<0.6?'rect':'dot', a: 0.55+rnd()*0.4
+      });
+    }
+  }
+  function drawConfetti(t){
+    for (var i=0;i<confetti.length;i++){
+      var p = confetti[i];
+      var y = ((p.y + t*p.vy) % 1.15) - 0.075;
+      var x = p.x + Math.sin(t*1.3 + p.ph)*p.sway;
+      var px = x*W, py = y*H, s = p.s*(MD/900);
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(p.rot + t*p.spin);
+      ctx.globalAlpha = p.a;
+      ctx.fillStyle = p.col;
+      if (p.shape==='rect'){ ctx.scale(1, 0.55 + 0.45*Math.abs(Math.sin(t*2.2+p.ph))); ctx.fillRect(-s*0.7, -s*0.35, s*1.4, s*0.7); }
+      else { ctx.beginPath(); ctx.arc(0,0,s*0.42,0,Math.PI*2); ctx.fill(); }
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // ---------- basketball cameo ----------
+  function drawBall(x, y, r, rot){
+    ctx.save(); ctx.translate(x,y); ctx.rotate(rot);
+    ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = r*0.5; ctx.shadowOffsetY = r*0.25;
+    ctx.fillStyle = ORANGE; ctx.beginPath(); ctx.arc(0,0,r,0,Math.PI*2); ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = INK; ctx.lineWidth = Math.max(1.5, r*0.07); ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(-r,0); ctx.lineTo(r,0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0,-r); ctx.lineTo(0,r); ctx.stroke();
+    ctx.beginPath(); ctx.arc(-r*1.05, 0, r*0.85, -Math.PI*0.42, Math.PI*0.42); ctx.stroke();
+    ctx.beginPath(); ctx.arc( r*1.05, 0, r*0.85,  Math.PI*0.58, Math.PI*1.42); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.beginPath(); ctx.arc(-r*0.35,-r*0.4,r*0.22,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+  function drawBallCameo(t){
+    var CYCLE = 46, FLIGHT = 9;
+    var ci = Math.floor(t/CYCLE), ct = t - ci*CYCLE;
+    if (ct >= FLIGHT) return;
+    var pr = ct/FLIGHT;
+    var dir = (ci%2===0)?1:-1;
+    var x = dir>0 ? (-0.1 + pr*1.2)*W : (1.1 - pr*1.2)*W;
+    var r = MD*0.045;
+    var floor = H*0.975 - r;
+    var bounce = Math.abs(Math.sin(pr*Math.PI*5)) * H*0.075 * (1 - pr*0.35);  // stays below the name
+    var y = floor - bounce;
+    var fade = Math.min(smooth(clamp(pr/0.08,0,1)), smooth(clamp((1-pr)/0.08,0,1)));
+    ctx.globalAlpha = fade;
+    drawBall(x, y, r, t*4*dir);
+    ctx.globalAlpha = 1;
+  }
+
+  // ---------- message ----------
+  function drawMessage(t){
+    // dark band so the words read over any photo
+    var g = ctx.createLinearGradient(0, H*0.62, 0, H);
+    g.addColorStop(0, 'rgba(20,9,10,0)');
+    g.addColorStop(0.45, 'rgba(20,9,10,0.55)');
+    g.addColorStop(1, 'rgba(20,9,10,0.85)');
+    ctx.fillStyle = g; ctx.fillRect(0, H*0.62, W, H*0.38);
+
+    // big jersey-number 11 floating behind the words
+    ctx.save();
+    ctx.translate(W*0.5 + Math.sin(t*0.21)*W*0.012, H*0.80 + Math.cos(t*0.17)*H*0.008);
+    ctx.rotate(Math.sin(t*0.13)*0.03);
+    ctx.font = '900 ' + Math.round(MD*0.30) + 'px "Arial Black", Impact, "Helvetica Neue", Arial, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.globalAlpha = 0.16;
+    ctx.lineWidth = MD*0.012; ctx.strokeStyle = CREAM; ctx.strokeText('11', 0, 0);
+    ctx.fillStyle = ORANGE; ctx.fillText('11', 0, 0);
+    ctx.restore();
+
+    // the message
+    var bob = Math.sin(t*0.9)*MD*0.004;
+    var scale = 1 + 0.012*Math.sin(t*1.7);
+    ctx.save();
+    ctx.translate(W*0.5, H*0.80 + bob);
+    ctx.scale(scale, scale);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+
+    // size the message to ~88% of the width whatever font the device has —
+    // the frame's Linux fonts run wider than the Mac's
+    var msg = 'Happy 11th Birthday';
+    var fs = Math.round(MD*0.082);
+    ctx.font = '900 ' + fs + 'px "Arial Black", Impact, "Helvetica Neue", Arial, sans-serif';
+    var tw = ctx.measureText(msg).width;
+    if (tw > W*0.88) { fs = Math.floor(fs * (W*0.88/tw)); ctx.font = '900 ' + fs + 'px "Arial Black", Impact, "Helvetica Neue", Arial, sans-serif'; }
+    ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = fs*0.35; ctx.shadowOffsetY = fs*0.08;
+    ctx.lineWidth = fs*0.16; ctx.strokeStyle = INK; ctx.strokeText(msg, 0, 0);
+    ctx.shadowColor = 'transparent';
+    var tg = ctx.createLinearGradient(0, -fs*0.6, 0, fs*0.6);
+    tg.addColorStop(0, GOLD); tg.addColorStop(0.55, ORANGE); tg.addColorStop(1, '#e84d0f');
+    ctx.fillStyle = tg; ctx.fillText(msg, 0, 0);
+    // a thin cream highlight on top
+    ctx.lineWidth = fs*0.025; ctx.strokeStyle = 'rgba(255,244,228,0.55)'; ctx.strokeText(msg, 0, -fs*0.012);
+
+    // NOAH, letter-spaced, underneath
+    var fs2 = Math.round(MD*0.040);
+    ctx.font = '800 ' + fs2 + 'px "Helvetica Neue", Arial, sans-serif';
+    var name = 'N O A H';
+    ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = fs2*0.4;
+    ctx.lineWidth = fs2*0.14; ctx.strokeStyle = INK; ctx.strokeText(name, 0, fs*0.95);
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = CREAM; ctx.fillText(name, 0, fs*0.95);
+    ctx.restore();
+  }
+
+  // ---------- grain + vignette ----------
+  var grain = null, vignette = null;
+  function makeGrain(){var g=document.createElement('canvas');g.width=128;g.height=128;var gc=g.getContext('2d');var id=gc.createImageData(128,128);for(var i=0;i<id.data.length;i+=4){var v=128+(rnd()-0.5)*22;id.data[i]=id.data[i+1]=id.data[i+2]=v;id.data[i+3]=255;}gc.putImageData(id,0,0);return ctx.createPattern(g,'repeat');}
+
+  function resize(){
+    W=window.innerWidth; H=window.innerHeight; MD=Math.min(W,H);
+    canvas.width=Math.round(W*dpr); canvas.height=Math.round(H*dpr);
+    canvas.style.width=W+'px'; canvas.style.height=H+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    cols=Math.max(8,Math.round(W/TILE)); rows=Math.max(6,Math.round(H/TILE)); tileW=W/cols; tileH=H/rows;
+    grain=makeGrain(); initConfetti();
+    vignette=ctx.createRadialGradient(W/2,H/2,MD*0.45,W/2,H/2,Math.max(W,H)*0.8);
+    vignette.addColorStop(0,'rgba(0,0,0,0)'); vignette.addColorStop(1,'rgba(20,9,10,0.35)');
+  }
+  window.addEventListener('resize', resize);
+
+  var t0=0, lastDraw=-999;
+  function drawScene(t){
+    drawPhotos(t);
+    ctx.fillStyle=vignette; ctx.fillRect(0,0,W,H);
+    drawConfetti(t);
+    drawMessage(t);
+    drawBallCameo(t);
+    ctx.globalAlpha=0.035; ctx.fillStyle=grain; ctx.fillRect(0,0,W,H); ctx.globalAlpha=1;
+  }
+  function tick(now){
+    if(now-lastDraw<32){requestAnimationFrame(tick);return;}
+    lastDraw=now; drawScene((now-t0)/1000); requestAnimationFrame(tick);
+  }
+  function onLoaded(){
+    ready++; if(ready!==PHOTOS.length) return;
+    t0=performance.now(); resize();
+    drawScene(0);            // synchronous first frame for the kiosk's load snapshot
+    tick(performance.now());
+  }
+  PHOTOS.forEach(function(p){ var im=new Image(); im.onload=onLoaded; im.src=p.src; imgs.push(im); });
+})();
+
+// --- Sound: a warm pad, and a music-box "Happy Birthday" (public domain)
+// that plays once at the start and then again every few minutes ---
+(function () {
+  try {
+    var AC = window.AudioContext || window.webkitAudioContext; if(!AC) return;
+    var actx = new AC();
+    var limiter = actx.createDynamicsCompressor();
+    limiter.threshold.value=-9; limiter.knee.value=8; limiter.ratio.value=12; limiter.attack.value=0.004; limiter.release.value=0.25;
+    limiter.connect(actx.destination);
+    var master = actx.createGain(); master.gain.value=0; master.connect(limiter);
+    master.gain.setTargetAtTime(1.5, actx.currentTime+0.5, 3);
+
+    var delay=actx.createDelay(2.0); delay.delayTime.value=0.42;
+    var fb=actx.createGain(); fb.gain.value=0.3;
+    var df=actx.createBiquadFilter(); df.type='lowpass'; df.frequency.value=2600;
+    delay.connect(df); df.connect(fb); fb.connect(delay); delay.connect(master);
+
+    function m2f(m){return 440*Math.pow(2,(m-69)/12);}
+
+    // warm sustained pad — C major add9, gentle
+    var padGain=actx.createGain(); padGain.gain.value=0.05;
+    var padF=actx.createBiquadFilter(); padF.type='lowpass'; padF.frequency.value=1400;
+    padGain.connect(padF); padF.connect(master);
+    [48,55,60,62,64,67].forEach(function(m,i){
+      var o=actx.createOscillator(); o.type=i%2?'triangle':'sine'; o.frequency.value=m2f(m)*(1+(i-2.5)*0.0006);
+      var g=actx.createGain(); g.gain.value=0; o.connect(g); g.connect(padGain); o.start();
+      g.gain.setTargetAtTime(0.22, actx.currentTime+i*0.5, 4);
+    });
+    var lfo=actx.createOscillator(); lfo.frequency.value=0.08; var lg=actx.createGain(); lg.gain.value=300;
+    lfo.connect(lg); lg.connect(padF.frequency); lfo.start();
+
+    // music-box voice
+    function box(freq,time,dur,vel){
+      var o=actx.createOscillator(); o.type='sine'; o.frequency.value=freq;
+      var o2=actx.createOscillator(); o2.type='sine'; o2.frequency.value=freq*3;
+      var g=actx.createGain(), g2=actx.createGain(); g.gain.value=0; g2.gain.value=0;
+      o.connect(g); o2.connect(g2); g.connect(master); g2.connect(master); g.connect(delay);
+      g.gain.setValueAtTime(0,time); g.gain.linearRampToValueAtTime(vel,time+0.008); g.gain.exponentialRampToValueAtTime(0.0001,time+dur);
+      g2.gain.setValueAtTime(0,time); g2.gain.linearRampToValueAtTime(vel*0.18,time+0.005); g2.gain.exponentialRampToValueAtTime(0.0001,time+dur*0.35);
+      o.start(time); o2.start(time); o.stop(time+dur+0.05); o2.stop(time+dur+0.05);
+    }
+
+    // "Happy Birthday" in C (public domain), 3/4 time. [midi, beats]
+    var TUNE = [
+      [67,.75],[67,.25],[69,1],[67,1],[72,1],[71,2],
+      [67,.75],[67,.25],[69,1],[67,1],[74,1],[72,2],
+      [67,.75],[67,.25],[79,1],[76,1],[72,1],[71,1],[69,2],
+      [77,.75],[77,.25],[76,1],[72,1],[74,1],[72,2.5]
+    ];
+    function playTune(startAt){
+      var beat=0.58, t=startAt;
+      for (var i=0;i<TUNE.length;i++){
+        var m=TUNE[i][0], b=TUNE[i][1];
+        box(m2f(m), t, Math.max(0.9, b*beat*1.4), 0.16);
+        if (b>=2) box(m2f(m-12), t, b*beat*1.4, 0.05);   // soft bass on the long notes
+        t += b*beat;
+      }
+      return t-startAt;
+    }
+    function schedule(){
+      var len = playTune(actx.currentTime + 0.4);
+      setTimeout(schedule, (len + 180 + Math.random()*60)*1000);   // again every ~3-4 min
+    }
+    setTimeout(schedule, 2500);
+
+    function tryResume(){ if(actx.state==='suspended') actx.resume().catch(function(){}); }
+    tryResume(); document.addEventListener('click',tryResume); document.addEventListener('visibilitychange',tryResume);
+  } catch(e){}
+})();
+</script>
+</body>
+</html>
