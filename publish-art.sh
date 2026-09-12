@@ -103,18 +103,22 @@ echo "✓ Published: $TITLE"
 echo "  Online:  $URL"
 echo "  Remote:  http://$(scutil --get LocalHostName).local:8080"
 
-# GitHub Pages needs to rebuild before it will serve a newly pushed file.
-# Casting too early makes the frame load a 404 and cache it, so wait for the
-# URL to actually respond before sending it to the display.
-echo "→ waiting for GitHub Pages to serve it"
+# GitHub Pages needs to rebuild before it serves what we just pushed. An
+# HTTP 200 isn't enough — when UPDATING an existing piece the old version
+# also returns 200 — so compare the served bytes to the local file and
+# wait until they match. Casting too early makes the frame load (and
+# cache) a 404 or the stale version.
+echo "→ waiting for GitHub Pages to serve this exact version"
+LOCAL_SUM=$(/sbin/md5 -q "$DIR/$BASENAME")
 LIVE=0
 for i in $(seq 1 40); do
-  if [[ "$(curl -s -o /dev/null -w '%{http_code}' "$URL")" == "200" ]]; then
+  REMOTE_SUM=$(curl -s "$URL?nocache=$RANDOM$RANDOM" | /sbin/md5 -q)
+  if [[ "$REMOTE_SUM" == "$LOCAL_SUM" ]]; then
     LIVE=1; echo "   live after ~$((i*5))s"; break
   fi
   sleep 5
 done
-[[ "$LIVE" -eq 0 ]] && echo "   ! still not serving after ~200s — try casting again shortly"
+[[ "$LIVE" -eq 0 ]] && echo "   ! new version not served after ~200s — try casting again shortly"
 
 if [[ "$NOCAST" -eq 0 ]]; then
   echo
